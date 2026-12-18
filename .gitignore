@@ -1,0 +1,6 @@
+build/
+oh_modules/
+.hvigor/
+*.hap
+*.har
+local.properties

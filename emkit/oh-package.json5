@@ -1,0 +1,12 @@
+{
+  "modelVersion": "6.0.0",
+  "name": "@emkit/harmony",
+  "version": "0.1.0",
+  "description": "emkit spike HAR for HarmonyOS",
+  "main": "src/main/ets/Index.ets",
+  "author": "",
+  "license": "Apache-2.0",
+  "devDependencies": {
+    "@ohos/hypium": "1.0.21"
+  }
+}
