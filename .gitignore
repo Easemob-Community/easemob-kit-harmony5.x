@@ -4,3 +4,5 @@ oh_modules/
 *.hap
 *.har
 local.properties
+BuildProfile.ets
+.test/

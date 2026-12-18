@@ -1,0 +1,12 @@
+{
+  "modelVersion": "6.0.0",
+  "name": "@emkit/testrunner",
+  "version": "0.1.0",
+  "description": "EmKit spike test runner HAP",
+  "dependencies": {
+    "@emkit/harmony": "file:../emkit"
+  },
+  "devDependencies": {
+    "@ohos/hypium": "1.0.21"
+  }
+}
