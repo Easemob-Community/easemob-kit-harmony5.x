@@ -1,28 +1,25 @@
-import { StepHandle, StepParam } from '../core/PageNavigator';
-import { FlowCtx } from '../core/Flow';
-import { okResult, backResult } from '../core/types';
+import { NavHandle, NavPageParam } from '../core/NavAdapter';
+import { emKit } from '../core/EmKit';
+import { ContactAddData } from '../scenario/ContactAddData';
 
 /**
- * RequestComposePage — built-in step page with a text input for the friend-request reason.
+ * RequestComposePage — text input for the friend-request reason.
  *
- * Navigation contract:
- *   - Pushed via NavPathStack.pushPathByName('RequestComposePage', StepParam)
- *   - Initial value of the input field is ctx.data['reason'] (string), enabling
- *     data preservation on back navigation.
- *   - User clicks "发送" → saves reason to ctx, handle.report(okResult(reason)).
- *   - System back → saves current input to ctx.data['reason'] (draft preservation),
- *     handle.report(backResult), return false.
+ * Nav contract (HarmonyOS NavDestination):
+ *   Pushed via NavPathStack.pushPathByName('RequestComposePage', NavPageParam).
+ *   • User clicks 发送 → handle.report({ kind: 'ok', value: reason }), system pops.
+ *   • System back (onBackPressed) → handle.report({ kind: 'back', value: '' }),
+ *     return false so the system pops the page.
  *
- * Back-navigation design note (Harmony-specific):
- *   onBackPressed returns false here to let the system pop the page.  The flow
- *   runner then re-awaits the SAME StepHandle (handle.waitForResult() called again).
- *   The page is still on the NavPathStack, so no re-push happens — the page just
- *   calls handle.report() again on the next user action.
+ * Draft retention:
+ *   onChange writes data.reason immediately so the value survives back/re-entry.
+ *   onReady reads data.reason as the TextInput initial value.
+ *   back carries NO data (data.reason was already written by onChange).
  */
 @Component
 export struct RequestComposePage {
-  private _handle: StepHandle = new StepHandle();
-  private _ctx: FlowCtx = { data: {}, extra: {} };
+  private _handle: NavHandle = new NavHandle();
+  private _sessionId: string = '';
   @State private _reason: string = '';
 
   build() {
@@ -33,13 +30,17 @@ export struct RequestComposePage {
         TextInput({ placeholder: '输入申请理由…', text: this._reason })
           .onChange((v: string) => {
             this._reason = v;
+            // Write draft into session so back-and-revisit restores it.
+            const session = emKit.sessions.get(this._sessionId);
+            if (session !== null) {
+              (session.data as ContactAddData).reason = v;
+            }
           })
           .width('80%')
         Button('发送')
           .width('80%')
           .onClick(() => {
-            this._ctx.data['reason'] = this._reason;
-            this._handle.report(okResult(this._reason as Object));
+            this._handle.report({ kind: 'ok', value: this._reason });
           })
       }
       .width('100%')
@@ -48,16 +49,18 @@ export struct RequestComposePage {
     }
     .title('发送好友申请')
     .onReady((ctx: NavDestinationContext) => {
-      const p = ctx.pathInfo.param as StepParam;
+      const p = ctx.pathInfo.param as NavPageParam;
       this._handle = p.handle;
-      this._ctx = p.ctx;
-      // Restore draft if user came back from a later step.
-      this._reason = (p.ctx.data['reason'] as string) ?? '';
+      this._sessionId = p.sessionId;
+      // Restore draft written during a previous visit.
+      const session = emKit.sessions.get(p.sessionId);
+      if (session !== null) {
+        this._reason = (session.data as ContactAddData).reason;
+      }
     })
     .onBackPressed(() => {
-      // Persist the current draft so it shows again if the user returns.
-      this._ctx.data['reason'] = this._reason;
-      this._handle.report(backResult);
+      // Back detection lives here and only here (Harmony adapter convention).
+      this._handle.report({ kind: 'back', value: '' });
       return false;
     })
   }

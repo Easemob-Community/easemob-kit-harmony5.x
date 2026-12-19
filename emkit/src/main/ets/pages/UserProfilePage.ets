@@ -1,24 +1,23 @@
-import { StepHandle, StepParam } from '../core/PageNavigator';
-import { okResult, backResult } from '../core/types';
+import { NavHandle, NavPageParam } from '../core/NavAdapter';
+import { emKit } from '../core/EmKit';
+import { ContactAddData } from '../scenario/ContactAddData';
 
 /**
- * UserProfilePage — built-in step page that shows a user ID and an "Add Friend" button.
+ * UserProfilePage — shows a user and an "Add Friend" button.
  *
- * Navigation contract:
- *   - Pushed via NavPathStack.pushPathByName('UserProfilePage', StepParam)
- *   - User clicks "加好友" → handle.report(okResult({})), page pops itself.
- *   - System back (onBackPressed) → handle.report(backResult), return false
- *     so the system pops the page.
+ * Nav contract (HarmonyOS NavDestination):
+ *   Pushed via NavPathStack.pushPathByName('UserProfilePage', NavPageParam).
+ *   • User clicks 加好友 → handle.report({ kind: 'ok', value: '' }), system pops.
+ *   • System back (onBackPressed) → handle.report({ kind: 'back', value: '' }),
+ *     return false so the system pops the page.
  *
- * Data preservation:
- *   This step produces no persistent data to ctx; on back the flow simply
- *   re-awaits (handle.waitForResult()) without re-pushing the page.
+ * Data: reads data.userId from session via emKit.sessions.
+ * This page produces no output field; the userProfile step only advances flow.
  */
 @Component
 export struct UserProfilePage {
-  private _handle: StepHandle = new StepHandle();
-  private _userId: string = '';
-  @State private _shown: boolean = false;
+  private _handle: NavHandle = new NavHandle();
+  @State private _userId: string = '';
 
   build() {
     NavDestination() {
@@ -28,7 +27,7 @@ export struct UserProfilePage {
         Button('加好友')
           .width('80%')
           .onClick(() => {
-            this._handle.report(okResult('done' as Object));
+            this._handle.report({ kind: 'ok', value: '' });
           })
       }
       .width('100%')
@@ -37,21 +36,22 @@ export struct UserProfilePage {
     }
     .title('用户详情')
     .onReady((ctx: NavDestinationContext) => {
-      const p = ctx.pathInfo.param as StepParam;
+      const p = ctx.pathInfo.param as NavPageParam;
       this._handle = p.handle;
-      this._userId = (p.ctx.data['userId'] as string) ?? '';
+      const session = emKit.sessions.get(p.sessionId);
+      if (session !== null) {
+        const data = session.data as ContactAddData;
+        this._userId = data.userId;
+      }
     })
     .onBackPressed(() => {
-      this._handle.report(backResult);
-      return false; // let the system pop the page
+      // Back detection lives here and only here (Harmony adapter convention).
+      this._handle.report({ kind: 'back', value: '' });
+      return false; // let the system pop
     })
   }
 }
 
-/**
- * Router map entry — register in module.json5 under routerMap if using
- * the router-map-based Navigation setup, or use a @Builder-based map.
- */
 @Builder
 export function UserProfilePageBuilder() {
   UserProfilePage()

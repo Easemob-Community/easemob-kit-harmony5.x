@@ -1,30 +1,36 @@
 import { Op } from './Op';
 import { Intent } from './Intent';
-import { Flow, FlowCtx, StepDef, makeCtx } from './Flow';
-import { PageNavigator } from './PageNavigator';
-import { StepResult, okResult, cancelResult } from './types';
+import { EmFlow, FlowCtx, StepDef } from './EmFlow';
+import { NavAdapter, PageResult } from './NavAdapter';
+import { SessionTable } from './SessionTable';
+import { StepResult, okResult } from './types';
 
 type AnyFn = (...args: Object[]) => Promise<Object>;
 
 /**
+ * FlowEvent — emitted by EmKit when a flow run ends.
+ * kind: 'completed' | 'cancelled' | 'failed'
+ */
+export interface FlowEvent {
+  kind: string;        // 'completed' | 'cancelled' | 'failed'
+  flowName: string;
+  sessionId: string;
+  output: Object;      // typed data on completed; empty string otherwise
+  error: string;       // error message on failed; empty string otherwise
+}
+
+type FlowEventListener = (event: FlowEvent) => void;
+
+/**
  * EmKit — central kit registry.
  *
- * Ops API:
- *   register(op, impl)       register default implementation
- *   run(op, input)           execute with interceptor chain, then notify listeners
- *   intercept(op, fn)        wrap the chain (last-registered = outermost)
- *   override(op, impl)       replace the base implementation
- *   on(op, listener)         receive (input, output) on success
- *
- * Intents:
- *   intents.bind(intent, handler)
- *   intents.emit(intent, payload) → runs default or bound handler
- *
- * Flows:
- *   flows.<id>.insertBefore / insertAfter / replace / remove
- *
- * Navigation:
- *   setNavigator(nav)        inject the PageNavigator (real or fake)
+ * Ops API:    register / run / intercept / override / on
+ * Intents:   intents.bind / intents.emit
+ * Flows:     flows.get(id) → EmFlow (insertBefore / replace / etc.)
+ * Sessions:  sessions (readonly SessionTable)
+ * Nav:       setAdapter / pushPage
+ * Events:    onFlowEvent
+ * Testing:   reset()
  */
 export class EmKit {
   private _impls = new Map<string, AnyFn>();
@@ -32,13 +38,37 @@ export class EmKit {
   private _interceptors = new Map<string, AnyFn[]>();
   private _listeners = new Map<string, Array<(input: Object, output: Object) => void>>();
   private _intentHandlers = new Map<string, (payload: Object) => void>();
-  private _flowTemplates = new Map<string, Flow>();
-  private _navigator: PageNavigator | null = null;
+  private _flowTemplates = new Map<string, EmFlow>();
+  private _flowListeners: FlowEventListener[] = [];
+  private _adapter: NavAdapter | null = null;
 
-  // ── Navigator ────────────────────────────────────────────────────────────
+  readonly sessions: SessionTable = new SessionTable();
 
-  setNavigator(nav: PageNavigator): void {
-    this._navigator = nav;
+  // ── Reset (test helper) ──────────────────────────────────────────────────
+
+  reset(): void {
+    this._impls.clear();
+    this._overrides.clear();
+    this._interceptors.clear();
+    this._listeners.clear();
+    this._intentHandlers.clear();
+    this._flowTemplates.clear();
+    this._flowListeners = [];
+    this._adapter = null;
+    this.sessions.clear();
+  }
+
+  // ── Nav adapter ──────────────────────────────────────────────────────────
+
+  setAdapter(adapter: NavAdapter): void {
+    this._adapter = adapter;
+  }
+
+  async pushPage(pageName: string, sessionId: string): Promise<PageResult> {
+    if (this._adapter === null) {
+      throw new Error('emkit: nav adapter not set for page: ' + pageName);
+    }
+    return this._adapter.push(pageName, sessionId);
   }
 
   // ── Op registry ──────────────────────────────────────────────────────────
@@ -57,7 +87,6 @@ export class EmKit {
       throw new Error('emkit: no implementation for op: ' + name);
     }
 
-    // Build interceptor chain: later registrations are outermost.
     const ics = this._interceptors.get(name) ?? [];
     let chain: AnyFn = base;
     for (let i = 0; i < ics.length; i++) {
@@ -68,7 +97,6 @@ export class EmKit {
 
     const output = await chain(input);
 
-    // Fire listeners (success only)
     const ls = this._listeners.get(name) ?? [];
     for (let i = 0; i < ls.length; i++) {
       ls[i](input, output);
@@ -112,61 +140,106 @@ export class EmKit {
 
   // ── Flow registry ─────────────────────────────────────────────────────────
 
-  registerFlow(id: string, flow: Flow): void {
+  registerFlow(id: string, flow: EmFlow): void {
     this._flowTemplates.set(id, flow);
   }
 
-  /**
-   * Returns a wrapper for the named flow that supports insertBefore etc.
-   * Changes affect the TEMPLATE, so they apply to all future runs.
-   */
   get flows(): FlowProxy {
     return new FlowProxy(this._flowTemplates);
   }
 
+  // ── Flow events ───────────────────────────────────────────────────────────
+
+  onFlowEvent(listener: FlowEventListener): void {
+    this._flowListeners.push(listener);
+  }
+
+  private _emitFlowEvent(event: FlowEvent): void {
+    for (let i = 0; i < this._flowListeners.length; i++) {
+      this._flowListeners[i](event);
+    }
+  }
+
+  // ── Flow runner ───────────────────────────────────────────────────────────
+
   /**
-   * Run a named flow, cloning the template so mutations don't bleed across runs.
-   * The flow runner executes steps sequentially; on back it re-runs the previous
-   * step (the page is already visible if using NavPathStack — no re-push needed
-   * because the page holds a StepHandle that can receive a new waitForResult).
+   * Run a named flow with the provided data object.
+   * Creates a session (data accessible by pages via sessionId), runs steps
+   * sequentially (back re-runs the previous step), fires a flow event on
+   * completion/cancellation/failure, then deletes the session.
    */
-  async runFlow(flowId: string, ctx: FlowCtx): Promise<void> {
+  async runFlow(flowId: string, data: Object): Promise<void> {
     const tmpl = this._flowTemplates.get(flowId);
     if (tmpl === undefined) {
       throw new Error('emkit: flow not found: ' + flowId);
     }
+
+    // Create session
+    const sessionId = this.sessions.create(flowId, data);
+    const session = this.sessions.get(sessionId)!;
+    const ctx: FlowCtx = { sessionId, data };
     const flow = tmpl.clone();
     const steps = flow.getSteps();
     let idx = 0;
 
-    while (idx >= 0 && idx < steps.length) {
-      const step: StepDef = steps[idx];
-      const result: StepResult<Object> = await step.run(ctx);
+    try {
+      while (idx >= 0 && idx < steps.length) {
+        session.stepIdx = idx;
+        const step: StepDef = steps[idx];
+        const result: StepResult<Object> = await step.run(ctx);
 
-      if (result.kind === 'ok') {
-        idx++;
-      } else if (result.kind === 'back') {
-        if (idx === 0) {
-          return; // first step back = cancel
+        if (result.kind === 'ok') {
+          idx++;
+        } else if (result.kind === 'back') {
+          if (idx === 0) {
+            // First step back = cancel
+            this._emitFlowEvent({
+              kind: 'cancelled',
+              flowName: flowId,
+              sessionId,
+              output: '',
+              error: ''
+            });
+            return;
+          }
+          idx--;
+        } else {
+          // kind === 'cancel'
+          this._emitFlowEvent({
+            kind: 'cancelled',
+            flowName: flowId,
+            sessionId,
+            output: '',
+            error: ''
+          });
+          return;
         }
-        idx--;
-      } else {
-        return; // cancel
+      }
+
+      // All steps completed
+      this._emitFlowEvent({
+        kind: 'completed',
+        flowName: flowId,
+        sessionId,
+        output: data,
+        error: ''
+      });
+    } catch (e) {
+      const msg = (e instanceof Error) ? e.message : 'unknown error';
+      this._emitFlowEvent({
+        kind: 'failed',
+        flowName: flowId,
+        sessionId,
+        output: '',
+        error: msg
+      });
+      throw e;
+    } finally {
+      this.sessions.delete(sessionId);
+      if (this._adapter !== null) {
+        this._adapter.popToRoot();
       }
     }
-    // All steps completed normally.
-  }
-
-  /**
-   * Present a host-provided page as a flow step.
-   * The page receives a StepHandle via NavPathStack param and calls
-   * handle.report(result) when done; direct close maps to backResult.
-   */
-  async presentForResult<T extends Object>(pageName: string, ctx: FlowCtx): Promise<StepResult<T>> {
-    if (this._navigator === null) {
-      throw new Error('emkit: navigator not set');
-    }
-    return this._navigator.pushStep(pageName, ctx, -1) as Promise<StepResult<T>>;
   }
 }
 
@@ -187,12 +260,12 @@ class IntentRegistry {
   }
 }
 
-// ── Flow proxy (exposes per-flow mutation API) ────────────────────────────
+// ── Flow proxy ────────────────────────────────────────────────────────────
 
 class FlowProxy {
-  constructor(private _templates: Map<string, Flow>) {}
+  constructor(private _templates: Map<string, EmFlow>) {}
 
-  get(id: string): Flow {
+  get(id: string): EmFlow {
     const f = this._templates.get(id);
     if (f === undefined) {
       throw new Error('emkit: flow not found: ' + id);
@@ -200,3 +273,11 @@ class FlowProxy {
     return f;
   }
 }
+
+// ── Singleton ─────────────────────────────────────────────────────────────
+
+/**
+ * emKit — the global kit singleton.
+ * Tests call emKit.reset() before each case.
+ */
+export const emKit: EmKit = new EmKit();

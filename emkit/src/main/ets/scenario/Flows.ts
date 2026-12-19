@@ -1,85 +1,94 @@
-import { EmKit } from '../core/EmKit';
-import { Flow, FlowCtx, StepDef } from '../core/Flow';
-import { PageNavigator, StepHandle } from '../core/PageNavigator';
-import { StepResult, okResult, cancelResult } from '../core/types';
+import { EmKit, emKit } from '../core/EmKit';
+import { EmFlow, FlowCtx, StepDef } from '../core/EmFlow';
+import { StepResult, okResult } from '../core/types';
 import { fakeSdk } from './FakeSdk';
 import { contactSendRequest } from './Ops';
 import { groupMemberTap, GroupMemberTapPayload } from './Intents';
+import { ContactAddData } from './ContactAddData';
 
 /**
- * Register the default op implementation, the contact.add flow, and
- * the default groupMember.tap → contact.add binding onto a kit instance.
- *
- * Call this once during kit initialisation.
+ * setupScenario — registers the default contact.add op, flow, and
+ * the groupMember.tap → contact.add intent binding onto a kit instance.
  */
 export function setupScenario(kit: EmKit): void {
-  // ── 1. Register default op implementation ────────────────────────────────
+  // ── 1. Register default op ────────────────────────────────────────────────
   kit.register(contactSendRequest, async (input) => {
     const requestId = fakeSdk.sendFriendRequest(input.userId, input.reason);
     return { requestId };
   });
 
-  // ── 2. Build the step library ────────────────────────────────────────────
+  // ── 2. Build the step library ─────────────────────────────────────────────
 
   /**
-   * "send" — the only default step in contact.add.
-   * Reads userId / reason from ctx.data and calls kit.run(contactSendRequest).
+   * "send" — reads typed data from ctx and calls kit.run(contactSendRequest).
+   * Steps are responsible for writing page results into data fields.
    */
   const sendStep: StepDef = {
     id: 'send',
     async run(ctx: FlowCtx): Promise<StepResult<Object>> {
-      const userId = ctx.data['userId'] as string;
-      const reason = ctx.data['reason'] as string | undefined;
-      const out = await kit.run(contactSendRequest, { userId, reason });
+      const data = ctx.data as ContactAddData;
+      const reason = data.reason.length > 0 ? data.reason : undefined;
+      const out = await kit.run(contactSendRequest, { userId: data.userId, reason });
       return okResult(out as Object);
     }
   };
 
-  // ── 3. Register the contact.add flow ─────────────────────────────────────
-  const contactAddFlow = new Flow([sendStep]);
+  // ── 3. Register the contact.add flow ──────────────────────────────────────
+  const contactAddFlow = new EmFlow([sendStep]);
   kit.registerFlow('contact.add', contactAddFlow);
 
-  // ── 4. Bind groupMember.tap → contact.add ────────────────────────────────
+  // ── 4. Bind groupMember.tap → contact.add ─────────────────────────────────
   kit.intents.bind(groupMemberTap, (payload: GroupMemberTapPayload) => {
-    const ctx = { data: { userId: payload.userId, groupId: payload.groupId } as Record<string, Object>, extra: {} };
-    kit.runFlow('contact.add', ctx).catch((e: Error) => {
+    const data = new ContactAddData();
+    data.userId = payload.userId;
+    data.groupId = payload.groupId;
+    kit.runFlow('contact.add', data).catch((e: Error) => {
       console.error('emkit flow error', e.message);
     });
   });
 }
 
 /**
- * Built-in step library — these steps are NOT in the default flow; hosts can
- * insertBefore('send', builtinSteps.userProfile) etc.
- *
- * UI steps use the kit's navigator.  For tests, replace them with FakeStep
- * objects (see EmKitTest.test.ets) so no device is needed.
+ * userProfileStep — built-in step that pushes UserProfilePage via NavAdapter.
+ * Steps write page results into data; UserProfilePage produces no field output
+ * (it only confirms the user and advances to the next step).
  */
-export function makeBuiltinUIStep(kit: EmKit, stepId: string, pageName: string, stepIdx: number): StepDef {
+export function userProfileStep(kit: EmKit): StepDef {
   return {
-    id: stepId,
+    id: 'userProfile',
     async run(ctx: FlowCtx): Promise<StepResult<Object>> {
-      const nav = (kit as unknown as { _navigator: PageNavigator | null })._navigator;
-      if (nav === null) {
-        throw new Error('emkit: navigator not set for UI step ' + stepId);
+      const result = await kit.pushPage('UserProfilePage', ctx.sessionId);
+      if (result.kind === 'back') {
+        return { kind: 'back' };
       }
-      return nav.pushStep(pageName, ctx, stepIdx);
+      return okResult(result.value as Object);
     }
   };
 }
 
-/** Convenience wrappers for the two built-in UI steps. */
-export function userProfileStep(kit: EmKit): StepDef {
-  return makeBuiltinUIStep(kit, 'userProfile', 'UserProfilePage', 0);
-}
+/**
+ * requestComposeStep — built-in step that pushes RequestComposePage.
+ * On ok, writes the returned reason into data.reason (the page also wrote
+ * it via onChange, so this is authoritative on the final submit value).
+ */
 export function requestComposeStep(kit: EmKit): StepDef {
-  return makeBuiltinUIStep(kit, 'requestCompose', 'RequestComposePage', 1);
+  return {
+    id: 'requestCompose',
+    async run(ctx: FlowCtx): Promise<StepResult<Object>> {
+      const result = await kit.pushPage('RequestComposePage', ctx.sessionId);
+      if (result.kind === 'back') {
+        return { kind: 'back' };
+      }
+      const data = ctx.data as ContactAddData;
+      data.reason = result.value;
+      return okResult(result.value as Object);
+    }
+  };
 }
 
 /**
- * FakeStep — a test double for a UI step.
- * The test calls submitOk / submitBack / submitCancel to drive the flow
- * without needing a real page or device.
+ * FakeStep — test double for a UI step, used in T1/T4/T6/T7/T9/T10.
+ * Drive it from the test without a real page or adapter.
  */
 export class FakeStep implements StepDef {
   readonly id: string;
