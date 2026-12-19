@@ -6,6 +6,9 @@
   "main": "src/main/ets/Index.ets",
   "author": "",
   "license": "Apache-2.0",
+  "dependencies": {
+    "@easemob/chatsdk": "file:../libs/chatsdk-5.2.0.har"
+  },
   "devDependencies": {
     "@ohos/hypium": "1.0.21"
   }

@@ -4,7 +4,8 @@
   "version": "0.1.0",
   "description": "EmKit spike test runner HAP",
   "dependencies": {
-    "@emkit/harmony": "file:../emkit"
+    "@emkit/harmony": "file:../emkit",
+    "@easemob/chatsdk": "file:../libs/chatsdk-5.2.0.har"
   },
   "devDependencies": {
     "@ohos/hypium": "1.0.21"

@@ -3,6 +3,7 @@ import { hilog } from '@kit.PerformanceAnalysisKit';
 import TestRunner from '@ohos.application.testRunner';
 import { Hypium } from '@ohos/hypium';
 import testsuite from '../test/EmKitTest.test';
+import realtestsuite from '../test/EmKitRealTest.test';
 
 let abilityDelegator: abilityDelegatorRegistry.AbilityDelegator;
 let abilityDelegatorArguments: abilityDelegatorRegistry.AbilityDelegatorArgs;
@@ -18,7 +19,10 @@ export default class OpenHarmonyTestRunner implements TestRunner {
 
   async onRun() {
     hilog.info(0x0000, 'emkitTest', 'OpenHarmonyTestRunner onRun start');
-    Hypium.hypiumTest(abilityDelegator, abilityDelegatorArguments, testsuite);
+    Hypium.hypiumTest(abilityDelegator, abilityDelegatorArguments, () => {
+      testsuite();
+      realtestsuite();
+    });
     hilog.info(0x0000, 'emkitTest', 'OpenHarmonyTestRunner onRun end');
   }
 }

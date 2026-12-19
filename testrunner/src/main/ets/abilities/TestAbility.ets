@@ -4,6 +4,7 @@ import { hilog } from '@kit.PerformanceAnalysisKit';
 import { window } from '@kit.ArkUI';
 import { Hypium } from '@ohos/hypium';
 import testsuite from '../test/EmKitTest.test';
+import realtestsuite from '../test/EmKitRealTest.test';
 
 export default class TestAbility extends UIAbility {
   onCreate(want: Want, launchParam: AbilityConstant.LaunchParam) {
@@ -28,7 +29,10 @@ export default class TestAbility extends UIAbility {
         hilog.info(0x0000, 'emkitTest', 'start run testcase!!!');
         const delegator = abilityDelegatorRegistry.getAbilityDelegator();
         const args = abilityDelegatorRegistry.getArguments();
-        Hypium.hypiumTest(delegator, args, testsuite);
+        Hypium.hypiumTest(delegator, args, () => {
+          testsuite();
+          realtestsuite();
+        });
       }, 400);
     });
   }

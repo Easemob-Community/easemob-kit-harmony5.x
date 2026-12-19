@@ -4,6 +4,11 @@
     "type": "feature",
     "description": "EmKit test runner module",
     "mainElement": "TestAbility",
+    "requestPermissions": [
+      {
+        "name": "ohos.permission.INTERNET"
+      }
+    ],
     "deviceTypes": [
       "default",
       "tablet",

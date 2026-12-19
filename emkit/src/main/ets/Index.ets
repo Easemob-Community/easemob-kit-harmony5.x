@@ -8,6 +8,8 @@ export { StepResult, OkResult, BackResult, CancelResult, okResult, backResult, c
 export { NavAdapter, NavHandle, NavPageParam, PageResult } from './core/NavAdapter';
 export { Session, SessionTable } from './core/SessionTable';
 export { EmKit, emKit, FlowEvent } from './core/EmKit';
+export { KitConfig } from './core/KitConfig';
+export { EmKitSdk, emKitSdk } from './core/EmKitSdk';
 
 // Navigation adapter
 export { HarmonyNavAdapter } from './adapter/HarmonyNavAdapter';
@@ -22,3 +24,35 @@ export { contactSendRequest, SendRequestInput, SendRequestOutput } from './scena
 export { groupMemberTap, GroupMemberTapPayload } from './scenario/Intents';
 export { ContactAddData } from './scenario/ContactAddData';
 export { setupScenario, FakeStep, userProfileStep, requestComposeStep } from './scenario/Flows';
+
+// Catalog (copied from spec/generated/arkts/Catalog.ets, version 0.1.0)
+export {
+  Ops,
+  Intents as CatalogIntents,
+  EventNames,
+  ConversationType,
+  ConnectionState as KitConnectionState,
+  ConnectionChangedPayload,
+  AuthLoginInput,
+  ConversationLoadListInput,
+  ConversationLoadListOutput,
+  ConversationMarkReadInput,
+  MessageSendInput,
+  MessageSendOutput,
+  MessageLoadHistoryInput,
+  MessageLoadHistoryOutput,
+} from './catalog/Catalog';
+
+// Data layer entities
+export {
+  Conversation,
+  Message,
+  User,
+  Group,
+  GroupMember,
+  ContactRequest,
+  KitMessageStatus,
+} from './catalog/Models';
+
+// Data layer
+export { DataLayer, ConversationListListener, MessageWindowListener } from './data/DataLayer';
