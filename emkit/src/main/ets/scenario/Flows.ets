@@ -2,7 +2,7 @@ import { EmKit, emKit } from '../core/EmKit';
 import { EmFlow, FlowCtx, StepDef } from '../core/EmFlow';
 import { StepResult, okResult } from '../core/types';
 import { fakeSdk } from './FakeSdk';
-import { contactSendRequest } from './Ops';
+import { contactSendRequest, SendRequestInput, SendRequestOutput } from './Ops';
 import { groupMemberTap, GroupMemberTapPayload } from './Intents';
 import { ContactAddData } from './ContactAddData';
 
@@ -12,9 +12,10 @@ import { ContactAddData } from './ContactAddData';
  */
 export function setupScenario(kit: EmKit): void {
   // ── 1. Register default op ────────────────────────────────────────────────
-  kit.register(contactSendRequest, async (input) => {
+  kit.register(contactSendRequest, async (input: SendRequestInput): Promise<SendRequestOutput> => {
     const requestId = fakeSdk.sendFriendRequest(input.userId, input.reason);
-    return { requestId };
+    const out: SendRequestOutput = { requestId: requestId };
+    return out;
   });
 
   // ── 2. Build the step library ─────────────────────────────────────────────

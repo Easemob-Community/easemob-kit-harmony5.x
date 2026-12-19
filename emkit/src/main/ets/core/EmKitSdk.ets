@@ -1,184 +1,502 @@
-// EmKit SDK 集成层：setup / login / logout + 数据层绑定
-// 使用 @easemob/chatsdk 5.2.0 API
+// EmKit SDK 集成层：setup / login / logout + 全套一期数据层 Op 与 SDK 监听器绑定
+// 基于 @easemob/chatsdk 5.2.0 API，遵循 ArkTS 严格类型规范。
 
 import {
   ChatClient,
   ConnectionListener,
   ChatMessageListener,
   ConversationListener,
+  ContactListener,
+  GroupListener,
   ChatMessage,
   TextMessageBody,
+  ImageMessageBody,
+  VoiceMessageBody,
+  VideoMessageBody,
+  FileMessageBody,
+  LocationMessageBody,
+  CustomMessageBody,
   ContentType,
   MessageStatus as SdkMsgStatus,
+  MessageDirection as SdkMsgDirection,
   ChatType,
   ConversationType as SdkConvType,
   MessageExtType,
+  DataSyncType,
+  Conversation as SdkConversation,
+  Group as SdkGroup,
+  GroupOptions,
+  GroupPermissionType,
+  GroupMember as SdkGroupMember,
+  PushRemindType,
+  RecallMessageInfo,
 } from '@easemob/chatsdk';
-import { ConnectionState as SdkConnState } from '@easemob/chatsdk';
-import { DataSyncType } from '@easemob/chatsdk';
-import { Conversation as SdkConversation } from '@easemob/chatsdk';
 import { EmKit, emKit } from './EmKit';
-import { Op } from './Op';
 import { KitConfig } from './KitConfig';
 import { DataLayer } from '../data/DataLayer';
-import {
-  Conversation,
-  Message,
-  ConversationType,
-  KitMessageStatus,
-} from '../catalog/Models';
+import { createBuiltinPlugins } from '../plugins/BuiltinPlugins';
 import {
   Ops,
+  EventNames,
+  ConversationType,
+  ConnectionState as KitConnState,
+  MessageType,
+  MessageStatus,
+  MessageDirection,
+  GroupMemberRole,
+  ContactRequestStatus,
+  Conversation,
+  Message,
+  User,
+  ContactRequest,
+  Group,
+  GroupMember,
+  Attachment,
+  Location,
+  UserCard,
   AuthLoginInput,
   ConversationLoadListInput,
   ConversationLoadListOutput,
+  ConversationDeleteInput,
+  ConversationClearMessagesInput,
   ConversationMarkReadInput,
+  ConversationSetPinnedInput,
+  ConversationSetMutedInput,
   MessageSendInput,
   MessageSendOutput,
+  MessageResendInput,
+  MessageResendOutput,
   MessageLoadHistoryInput,
   MessageLoadHistoryOutput,
+  MessageRecallInput,
+  MessageDeleteInput,
+  MessageSendReadAckInput,
+  MessageDownloadAttachmentInput,
+  MessageDownloadAttachmentOutput,
+  ContactLoadListOutput,
+  ContactSearchUserInput,
+  ContactSearchUserOutput,
+  ContactSendRequestInput,
+  ContactLoadRequestsOutput,
+  ContactAcceptRequestInput,
+  ContactDeclineRequestInput,
+  ContactRemoveInput,
+  GroupLoadJoinedInput,
+  GroupLoadJoinedOutput,
+  GroupFetchInfoInput,
+  GroupFetchInfoOutput,
+  GroupCreateInput,
+  GroupCreateOutput,
+  GroupUpdateInfoInput,
+  GroupLoadMembersInput,
+  GroupLoadMembersOutput,
+  GroupAddMembersInput,
+  GroupRemoveMembersInput,
+  GroupSetAdminInput,
+  GroupLeaveInput,
+  GroupDestroyInput,
+  GroupTransferOwnerInput,
   ConnectionChangedPayload,
-  ConnectionState as KitConnState,
 } from '../catalog/Catalog';
 
-// ── 型变换辅助函数 ─────────────────────────────────────────────────────────
+// ── 类型映射辅助函数 ──────────────────────────────────────────────────────────
 
-/** void 返回值的具名占位类（ArkTS 不允许 {} 字面量作为 Object） */
-class EmptyResult {
-}
-
+/** 将 Kit 会话类型转换为 SDK 会话类型 */
 function kitConvTypeToSdk(t: ConversationType): SdkConvType {
-  if (t === ConversationType.Group) {
-    return SdkConvType.GroupChat;
-  }
-  return SdkConvType.Chat;
+  return t === ConversationType.Group ? SdkConvType.GroupChat : SdkConvType.Chat;
 }
 
+/** 将 SDK 会话类型转换为 Kit 会话类型 */
 function sdkConvTypeToKit(t: SdkConvType): ConversationType {
-  if (t === SdkConvType.GroupChat) {
-    return ConversationType.Group;
-  }
-  return ConversationType.Single;
+  return t === SdkConvType.GroupChat ? ConversationType.Group : ConversationType.Single;
 }
 
-function sdkMsgStatusToKit(s: SdkMsgStatus): KitMessageStatus {
+/** 将 Kit 会话类型转换为 SDK 聊天类型 */
+function kitConvTypeToChatType(t: ConversationType): ChatType {
+  return t === ConversationType.Group ? ChatType.GroupChat : ChatType.Chat;
+}
+
+/** 将 SDK 消息状态转换为 Kit 消息状态 */
+function sdkMsgStatusToKit(s: SdkMsgStatus, dir: SdkMsgDirection): MessageStatus {
+  if (dir === SdkMsgDirection.RECEIVE) {
+    return MessageStatus.Received;
+  }
   if (s === SdkMsgStatus.SUCCESS) {
-    return KitMessageStatus.Sent;
+    return MessageStatus.Sent;
   }
   if (s === SdkMsgStatus.FAIL) {
-    return KitMessageStatus.Failed;
+    return MessageStatus.Failed;
   }
   if (s === SdkMsgStatus.PROGRESSING || s === SdkMsgStatus.CREATE) {
-    return KitMessageStatus.Sending;
+    return MessageStatus.Sending;
   }
-  return KitMessageStatus.Received;
+  return MessageStatus.Received;
 }
 
-function sdkMsgToKit(msg: ChatMessage, convType: ConversationType): Message {
-  let text = '';
-  if (msg.getType() === ContentType.TXT) {
-    const bodyRaw = msg.getBody();
-    if (bodyRaw !== null) {
-      const textBody = bodyRaw as TextMessageBody;
-      text = textBody.getContent();
-    }
+/** 将 SDK 群成员角色枚举转换为 Kit 角色枚举 */
+function sdkRoleToKit(role: GroupPermissionType): GroupMemberRole {
+  if (role === GroupPermissionType.OWNER) {
+    return GroupMemberRole.Owner;
   }
+  if (role === GroupPermissionType.ADMIN) {
+    return GroupMemberRole.Admin;
+  }
+  return GroupMemberRole.Member;
+}
+
+/** 提取 SDK 消息 ext 字典为 Record<string, string> */
+function extractExtMap(msg: ChatMessage): Record<string, string> {
   const extMap: Record<string, string> = {};
   const msgExt = msg.ext();
-  if (msgExt !== null) {
+  if (msgExt !== null && msgExt !== undefined) {
     msgExt.forEach((v: MessageExtType, k: string): void => {
       extMap[k] = String(v);
     });
   }
+  return extMap;
+}
+
+/** 将 Kit 消息 ext 写入 SDK 消息 */
+function applyExtMap(sdkMsg: ChatMessage, ext: Record<string, string>): void {
+  const keys = Object.keys(ext);
+  if (keys.length === 0) {
+    return;
+  }
+  const map: Map<string, MessageExtType> = new Map();
+  for (let i = 0; i < keys.length; i++) {
+    map.set(keys[i], ext[keys[i]]);
+  }
+  sdkMsg.setExt(map);
+}
+
+/** 将 SDK ChatMessage 转换为 Kit 统一 Message 模型（支持 7 种一期消息类型） */
+function sdkMsgToKit(msg: ChatMessage, convType: ConversationType): Message {
+  const contentType = msg.getType();
+  const bodyRaw = msg.getBody();
+  let msgType: MessageType = MessageType.Text;
+  let text: string | undefined = undefined;
+  let attachment: Attachment | undefined = undefined;
+  let location: Location | undefined = undefined;
+  let card: UserCard | undefined = undefined;
+
+  if (contentType === ContentType.TXT && bodyRaw !== null) {
+    msgType = MessageType.Text;
+    const tb = bodyRaw as TextMessageBody;
+    text = tb.getContent();
+  } else if (contentType === ContentType.IMAGE && bodyRaw !== null) {
+    msgType = MessageType.Image;
+    const ib = bodyRaw as ImageMessageBody;
+    attachment = {
+      remoteUrl: ib.getRemoteUrl(),
+      localPath: ib.getLocalPath(),
+      thumbnailUrl: ib.getThumbnailRemoteUrl(),
+      fileName: ib.getFileName(),
+      sizeBytes: ib.getFileLength(),
+      width: ib.getWidth(),
+      height: ib.getHeight(),
+    };
+  } else if (contentType === ContentType.VOICE && bodyRaw !== null) {
+    msgType = MessageType.Voice;
+    const vb = bodyRaw as VoiceMessageBody;
+    attachment = {
+      remoteUrl: vb.getRemoteUrl(),
+      localPath: vb.getLocalPath(),
+      fileName: vb.getFileName(),
+      sizeBytes: vb.getFileLength(),
+      durationMs: vb.getDuration() * 1000,
+    };
+  } else if (contentType === ContentType.VIDEO && bodyRaw !== null) {
+    msgType = MessageType.Video;
+    const vdb = bodyRaw as VideoMessageBody;
+    attachment = {
+      remoteUrl: vdb.getRemoteUrl(),
+      localPath: vdb.getLocalPath(),
+      thumbnailUrl: vdb.getThumbnailRemoteUrl(),
+      fileName: vdb.getFileName(),
+      sizeBytes: vdb.getFileLength(),
+      width: vdb.getThumbnailWidth(),
+      height: vdb.getThumbnailHeight(),
+      durationMs: vdb.getDuration() * 1000,
+    };
+  } else if (contentType === ContentType.FILE && bodyRaw !== null) {
+    msgType = MessageType.File;
+    const fb = bodyRaw as FileMessageBody;
+    attachment = {
+      remoteUrl: fb.getRemoteUrl(),
+      localPath: fb.getLocalPath(),
+      fileName: fb.getFileName(),
+      sizeBytes: fb.getFileLength(),
+    };
+  } else if (contentType === ContentType.LOCATION && bodyRaw !== null) {
+    msgType = MessageType.Location;
+    const lb = bodyRaw as LocationMessageBody;
+    location = {
+      latitude: lb.getLatitude(),
+      longitude: lb.getLongitude(),
+      name: lb.getBuildingName(),
+      address: lb.getAddress(),
+    };
+  } else if (contentType === ContentType.CUSTOM && bodyRaw !== null) {
+    const cb = bodyRaw as CustomMessageBody;
+    if (cb.event() === 'userCard') {
+      msgType = MessageType.UserCard;
+      const params = cb.getParams();
+      const uid = params.get('uid') ?? params.get('userId') ?? '';
+      const nick = params.get('nickname') ?? '';
+      const avatar = params.get('avatar') ?? params.get('avatarUrl') ?? '';
+      card = {
+        userId: uid,
+        nickname: nick.length > 0 ? nick : undefined,
+        avatarUrl: avatar.length > 0 ? avatar : undefined,
+      };
+    } else {
+      msgType = MessageType.Text;
+      text = '[' + cb.event() + ']';
+    }
+  }
+
+  const sdkDir = msg.getDirection();
+  const kitDir: MessageDirection = sdkDir === SdkMsgDirection.SEND
+    ? MessageDirection.Send
+    : MessageDirection.Receive;
+
   const kitMsg: Message = {
     messageId: msg.getMsgId(),
     localId: msg.getMsgId(),
     conversationId: msg.getConversationId(),
     conversationType: convType,
-    fromUserId: msg.getFrom(),
-    toUserId: msg.getTo(),
+    from: msg.getFrom(),
+    to: msg.getTo(),
+    type: msgType,
     text: text,
-    status: sdkMsgStatusToKit(msg.getStatus()),
-    serverTimestamp: msg.getServerTimestamp(),
+    attachment: attachment,
+    location: location,
+    card: card,
+    timestamp: msg.getServerTimestamp(),
     localTimestamp: msg.getLocalTimestamp(),
-    ext: extMap,
+    status: sdkMsgStatusToKit(msg.getStatus(), sdkDir),
+    direction: kitDir,
+    ext: extractExtMap(msg),
   };
   return kitMsg;
 }
 
-function sdkConvToKit(sdkConv: SdkConversation): Conversation {
+/** 将 Kit 待发送 Message 构造为 SDK ChatMessage（支持 7 种一期消息类型） */
+function kitMsgToSdkSend(inputMsg: Message): ChatMessage {
+  const to = inputMsg.to.length > 0 ? inputMsg.to : inputMsg.conversationId;
+  const chatType = kitConvTypeToChatType(inputMsg.conversationType);
+  let sdkMsg: ChatMessage | undefined = undefined;
+
+  if (inputMsg.type === MessageType.Text) {
+    sdkMsg = ChatMessage.createTextSendMessage(to, inputMsg.text ?? '');
+  } else if (inputMsg.type === MessageType.Image) {
+    const path = inputMsg.attachment?.localPath ?? '';
+    sdkMsg = ChatMessage.createImageSendMessage(to, path, false);
+  } else if (inputMsg.type === MessageType.Voice) {
+    const path = inputMsg.attachment?.localPath ?? '';
+    const durSec = Math.max(1, Math.round((inputMsg.attachment?.durationMs ?? 1000) / 1000));
+    sdkMsg = ChatMessage.createVoiceSendMessage(to, path, durSec);
+  } else if (inputMsg.type === MessageType.Video) {
+    const path = inputMsg.attachment?.localPath ?? '';
+    const durSec = Math.max(1, Math.round((inputMsg.attachment?.durationMs ?? 1000) / 1000));
+    sdkMsg = ChatMessage.createVideoSendMessage(to, path, durSec, inputMsg.attachment?.thumbnailUrl);
+  } else if (inputMsg.type === MessageType.File) {
+    const path = inputMsg.attachment?.localPath ?? '';
+    sdkMsg = ChatMessage.createFileSendMessage(to, path);
+  } else if (inputMsg.type === MessageType.Location) {
+    const loc = inputMsg.location;
+    if (loc === undefined) {
+      throw new Error('emkit: location payload is required for location message');
+    }
+    sdkMsg = ChatMessage.createLocationSendMessage(
+      to,
+      loc.latitude,
+      loc.longitude,
+      loc.address ?? '',
+      loc.name ?? ''
+    );
+  } else if (inputMsg.type === MessageType.UserCard) {
+    const card = inputMsg.card;
+    if (card === undefined) {
+      throw new Error('emkit: card payload is required for userCard message');
+    }
+    const body = new CustomMessageBody('userCard');
+    const params: Map<string, string> = new Map();
+    params.set('uid', card.userId);
+    params.set('userId', card.userId);
+    if (card.nickname !== undefined) {
+      params.set('nickname', card.nickname);
+    }
+    if (card.avatarUrl !== undefined) {
+      params.set('avatar', card.avatarUrl);
+    }
+    body.setParams(params);
+    sdkMsg = ChatMessage.createSendMessage(to, body, chatType);
+  }
+
+  if (sdkMsg === undefined) {
+    throw new Error('emkit: failed to create SDK message for type ' + inputMsg.type);
+  }
+
+  sdkMsg.setChatType(chatType);
+
+  // 合并 ext（位置消息补充 coordType = gcj02）
+  const extCopy: Record<string, string> = {};
+  const keys = Object.keys(inputMsg.ext);
+  for (let i = 0; i < keys.length; i++) {
+    extCopy[keys[i]] = inputMsg.ext[keys[i]];
+  }
+  if (inputMsg.type === MessageType.Location && extCopy['coordType'] === undefined) {
+    extCopy['coordType'] = 'gcj02';
+  }
+  applyExtMap(sdkMsg, extCopy);
+
+  return sdkMsg;
+}
+
+/** 将 SDK Conversation 转换为 Kit Conversation */
+function sdkConvToKit(sdkConv: SdkConversation, prevMuted: boolean): Conversation {
   const kitType = sdkConvTypeToKit(sdkConv.getType());
   const latest = sdkConv.getLatestMessage();
-  let lastMsg: Message | null = null;
+  let lastMsg: Message | undefined = undefined;
+  let lastAt = 0;
   if (latest !== undefined) {
     lastMsg = sdkMsgToKit(latest, kitType);
+    lastAt = lastMsg.timestamp > 0 ? lastMsg.timestamp : lastMsg.localTimestamp;
   }
+  const convName = sdkConv.getConversationName();
+  const convAvatar = sdkConv.getConversationAvatar();
   return {
     conversationId: sdkConv.conversationId(),
     type: kitType,
     unreadCount: sdkConv.getUnreadMsgCount(),
     lastMessage: lastMsg,
+    lastMessageAt: lastAt,
     isPinned: sdkConv.isPinned(),
-    pinnedTime: sdkConv.getPinnedTime(),
+    isMuted: prevMuted,
+    name: convName.length > 0 ? convName : undefined,
+    avatarUrl: convAvatar.length > 0 ? convAvatar : undefined,
   };
 }
 
-/** 通用事件监听器类型 */
+/** 将 SDK Group 转换为 Kit Group */
+function sdkGroupToKit(g: SdkGroup): Group {
+  const name = g.groupName();
+  const desc = g.description();
+  const ann = g.announcement();
+  const owner = g.owner();
+  return {
+    groupId: g.groupId(),
+    name: name.length > 0 ? name : undefined,
+    description: desc.length > 0 ? desc : undefined,
+    announcement: ann.length > 0 ? ann : undefined,
+    ownerId: owner.length > 0 ? owner : undefined,
+    memberCount: g.membersCount(),
+  };
+}
+
+/** 连接状态监听器类型 */
 type ConnChangedListener = (payload: ConnectionChangedPayload) => void;
 
-// ── EmKitSdk ───────────────────────────────────────────────────────────────
+/** 无负载事件占位 */
+class EmptyEventPayload {}
+
+// ── EmKitSdk ───────────────────────────────────────────────────────────────────
 
 /**
- * EmKitSdk — SDK 接入层，包装 EmKit 实例，负责：
- * - setup：绑定 SDK client + config，注册监听器和 op 实现
- * - login：通过 auth.login op（可拦截）登录
- * - logout：SDK 登出并清空数据层
- * - 数据层（DataLayer）：会话和消息的内存视图
+ * EmKitSdk — SDK 接入层，包装 EmKit 单例，负责：
+ * - setup：接入已初始化的 ChatClient 与 KitConfig，安装内置与宿主插件，挂载监听器与全套数据层 Op
+ * - login / logout：通过 auth.login / auth.logout Op 执行，处理 token 续期与切账号清库
+ * - DataLayer：维护会话、消息、联系人、好友申请、群组、群成员内存视图
  */
 export class EmKitSdk {
   private _kit: EmKit;
   private _client: ChatClient | null = null;
   private _config: KitConfig | null = null;
   private _dataLayer: DataLayer = new DataLayer();
+  private _mutedMap: Map<string, boolean> = new Map();
+
   private _connListener: ConnectionListener | null = null;
   private _msgListener: ChatMessageListener | null = null;
   private _convListener: ConversationListener | null = null;
+  private _contactListener: ContactListener | null = null;
+  private _groupListener: GroupListener | null = null;
   private _connChangedListeners: ConnChangedListener[] = [];
 
   constructor(kit: EmKit) {
     this._kit = kit;
   }
 
+  /** 获取数据层实例 */
   get dataLayer(): DataLayer {
     return this._dataLayer;
   }
 
-  /** 注册 connection.changed 事件监听 */
+  /** 获取底层 EmKit 注册表 */
+  get kit(): EmKit {
+    return this._kit;
+  }
+
+  /** 获取当前登录用户 ID */
+  get currentUserId(): string {
+    return this._client !== null ? this._client.getCurrentUser() : '';
+  }
+
+  /** 注册 connection.changed 事件监听（登出时不清空） */
   onConnectionChanged(listener: ConnChangedListener): void {
     this._connChangedListeners.push(listener);
   }
 
   private _emitConnChanged(state: KitConnState): void {
-    const payload: ConnectionChangedPayload = { state };
+    const payload: ConnectionChangedPayload = { state: state };
     for (let i = 0; i < this._connChangedListeners.length; i++) {
       this._connChangedListeners[i](payload);
     }
+    this._kit.emitEvent(EventNames.connectionChanged, payload);
   }
 
   /**
-   * setup：接入已初始化的 SDK，注册监听器和默认 op。
-   * 测试代码负责 ChatClient.getInstance().init()；kit 只 attach。
+   * setup：接入已初始化的 SDK，注册全套数据层 Op、SDK 监听器，
+   * 并按「内置插件 → 宿主插件 → 宿主 onSetup 配置」顺序初始化。
    */
   setup(client: ChatClient, config: KitConfig): void {
+    // 若重复 setup 先卸掉旧 SDK 监听
+    this._removeSdkListeners();
     this._client = client;
     this._config = config;
-    this._attachSdkListeners(client);
+
+    if (config.navAdapter !== undefined) {
+      this._kit.setAdapter(config.navAdapter);
+    }
+
+    // 1. 注册全部 SDK 数据层 Op
     this._registerOps();
+
+    // 2. 安装内置插件（默认开启）
+    if (config.enableBuiltinPlugins !== false) {
+      this._kit.installPlugins(createBuiltinPlugins(this._kit));
+    }
+
+    // 3. 安装宿主显式传入的插件
+    if (config.plugins !== undefined && config.plugins.length > 0) {
+      this._kit.installPlugins(config.plugins);
+    }
+
+    // 4. 执行宿主最终配置（优先级最高）
+    if (config.onSetup !== undefined) {
+      config.onSetup(this._kit);
+    }
+
+    // 5. 挂载 SDK 回调监听器（若宿主绕过 kit 直接用 SDK 登录也能自动同步）
+    this._attachSdkListeners(client);
   }
+
+  // ── 挂载 SDK 监听器 ────────────────────────────────────────────────────────
 
   private _attachSdkListeners(client: ChatClient): void {
     const self = this;
 
+    // 1) 连接与数据同步监听
     const connListener: ConnectionListener = {
       onConnected: (): void => {
         self._emitConnChanged(KitConnState.Connected);
@@ -188,7 +506,6 @@ export class EmKitSdk {
         self._emitConnChanged(KitConnState.Disconnected);
       },
       onDataSyncFinish: (type: DataSyncType, errorCode: number): void => {
-        // SDK auto-syncs the conversation list after login (default dataSyncType).
         if (errorCode === 0 && type === DataSyncType.CONVERSATIONS) {
           self._refreshConversations(client);
         }
@@ -196,23 +513,31 @@ export class EmKitSdk {
       onOfflineMessageSyncFinish: (): void => {
         self._refreshConversations(client);
       },
+      onTokenWillExpire: (): void => {
+        self._handleTokenRenewal(false);
+      },
+      onTokenExpired: (): void => {
+        self._handleTokenRenewal(true);
+      },
     };
     this._connListener = connListener;
     client.addConnectionListener(connListener);
 
+    // 2) 消息与会话监听
     const cm = client.chatManager();
     if (cm !== undefined) {
       const msgListener: ChatMessageListener = {
         onMessageReceived: (messages: ChatMessage[]): void => {
-          for (let i = 0; i < messages.length; i++) {
-            const msg = messages[i];
-            const convType = msg.getChatType() === ChatType.GroupChat
-              ? ConversationType.Group : ConversationType.Single;
-            const kitMsg = sdkMsgToKit(msg, convType);
-            kitMsg.status = KitMessageStatus.Received;
-            self._dataLayer.upsertMessage(convType, kitMsg);
-            self._refreshOneConv(client, msg.getConversationId(), convType);
+          self._handleIncomingMessages(client, messages);
+        },
+        onMessageRecalled: (recallInfos: RecallMessageInfo[]): void => {
+          for (let i = 0; i < recallInfos.length; i++) {
+            const rid = recallInfos[i].getRecallMessageId();
+            if (rid.length > 0) {
+              self._dataLayer.removeMessageById(rid);
+            }
           }
+          self._refreshConversations(client);
         },
       };
       this._msgListener = msgListener;
@@ -226,38 +551,167 @@ export class EmKitSdk {
       this._convListener = convListener;
       cm.addConversationListener(convListener);
     }
+
+    // 3) 联系人与好友申请监听
+    const ctm = client.contactManager();
+    if (ctm !== undefined) {
+      const contactListener: ContactListener = {
+        onContactAdded: (userId: string): void => {
+          const u: User = { userId: userId };
+          self._dataLayer.upsertContact(u);
+          self._dataLayer.updateContactRequestStatus(userId, ContactRequestStatus.Accepted);
+        },
+        onContactDeleted: (userId: string): void => {
+          self._dataLayer.removeContact(userId);
+        },
+        onContactInvited: (userId: string, reason: string): void => {
+          const req: ContactRequest = {
+            userId: userId,
+            reason: reason.length > 0 ? reason : undefined,
+            timestamp: Date.now(),
+            status: ContactRequestStatus.Pending,
+          };
+          self._dataLayer.upsertContactRequest(req);
+        },
+        onFriendRequestAccepted: (userId: string): void => {
+          const u: User = { userId: userId };
+          self._dataLayer.upsertContact(u);
+          self._dataLayer.updateContactRequestStatus(userId, ContactRequestStatus.Accepted);
+        },
+        onFriendRequestDeclined: (userId: string): void => {
+          self._dataLayer.updateContactRequestStatus(userId, ContactRequestStatus.Declined);
+        },
+      };
+      this._contactListener = contactListener;
+      ctm.addContactListener(contactListener);
+    }
+
+    // 4) 群组变更监听
+    const gm = client.groupManager();
+    if (gm !== undefined) {
+      const groupListener: GroupListener = {
+        onUserRemoved: (groupId: string, _groupName: string): void => {
+          self._dataLayer.removeGroup(groupId);
+        },
+        onGroupDestroyed: (groupId: string, _groupName: string): void => {
+          self._dataLayer.removeGroup(groupId);
+        },
+        onMembersJoined: (groupId: string, members: string[]): void => {
+          const items: GroupMember[] = [];
+          for (let i = 0; i < members.length; i++) {
+            items.push({ groupId: groupId, userId: members[i], role: GroupMemberRole.Member });
+          }
+          self._dataLayer.upsertGroupMembers(groupId, items);
+        },
+        onMembersExited: (groupId: string, members: string[]): void => {
+          self._dataLayer.removeGroupMembers(groupId, members);
+        },
+        onAdminAdded: (groupId: string, administrator: string): void => {
+          const gmItem: GroupMember = { groupId: groupId, userId: administrator, role: GroupMemberRole.Admin };
+          self._dataLayer.upsertGroupMembers(groupId, [gmItem]);
+        },
+        onAdminRemoved: (groupId: string, administrator: string): void => {
+          const gmItem: GroupMember = { groupId: groupId, userId: administrator, role: GroupMemberRole.Member };
+          self._dataLayer.upsertGroupMembers(groupId, [gmItem]);
+        },
+        onOwnerChanged: (groupId: string, newOwner: string, oldOwner: string): void => {
+          self._dataLayer.upsertGroupMembers(groupId, [
+            { groupId: groupId, userId: newOwner, role: GroupMemberRole.Owner },
+            { groupId: groupId, userId: oldOwner, role: GroupMemberRole.Member },
+          ]);
+        },
+      };
+      this._groupListener = groupListener;
+      gm.addListener(groupListener);
+    }
   }
+
+  /** 处理收到的新消息（经过 afterReceive 中间件管道） */
+  private _handleIncomingMessages(client: ChatClient, messages: ChatMessage[]): void {
+    const processOne = async (msg: ChatMessage): Promise<void> => {
+      const convType = msg.getChatType() === ChatType.GroupChat
+        ? ConversationType.Group
+        : ConversationType.Single;
+      const kitMsg = sdkMsgToKit(msg, convType);
+      kitMsg.status = MessageStatus.Received;
+      const filtered = await this._kit.runAfterReceive(kitMsg);
+      if (filtered === null) {
+        return;
+      }
+      this._dataLayer.upsertMessage(convType, filtered);
+      this._refreshOneConv(client, filtered.conversationId, convType);
+    };
+
+    for (let i = 0; i < messages.length; i++) {
+      processOne(messages[i]);
+    }
+  }
+
+  /** 处理 token 即将过期 / 已过期：先通过 tokenProvider 尝试续期，再发出对应事件 */
+  private _handleTokenRenewal(expired: boolean): void {
+    const client = this._client;
+    const config = this._config;
+    const eventName = expired ? EventNames.authTokenExpired : EventNames.authTokenWillExpire;
+    const tryRenew = async (): Promise<void> => {
+      if (client !== null && config !== null) {
+        const uid = client.getCurrentUser();
+        if (uid.length > 0) {
+          try {
+            const newToken = await config.tokenProvider(uid);
+            await client.renewToken(newToken);
+            return;
+          } catch (_e) {
+            // 续期失败时交由宿主事件处理
+          }
+        }
+      }
+      this._kit.emitEvent(eventName, new EmptyEventPayload());
+    };
+    tryRenew();
+  }
+
+  // ── 注册全部一期数据层 Op ──────────────────────────────────────────────────
 
   private _registerOps(): void {
     const kit = this._kit;
     const self = this;
 
-    // auth.login (可被宿主 intercept)
-    kit.register(
-      Ops.authLogin as Op<AuthLoginInput, Object>,
-      async (input: AuthLoginInput): Promise<Object> => {
-        const config = self._config;
-        const client = self._client;
-        if (config === null || client === null) {
-          throw new Error('emkit: not setup');
-        }
-        const token = await config.tokenProvider(input.userId);
-        await client.loginWithToken(input.userId, token);
-        const voidResult: Object = new EmptyResult();
-        return voidResult;
-      }
-    );
+    // ── 1. Auth ─────────────────────────────────────────────────────────────
 
-    // conversation.loadList
+    kit.register(Ops.authLogin, async (input: AuthLoginInput): Promise<void> => {
+      const config = self._config;
+      const client = self._client;
+      if (config === null || client === null) {
+        throw new Error('emkit: not setup');
+      }
+      // 切换用户时先清空上一个用户的数据层
+      const prevUser = client.getCurrentUser();
+      if (prevUser.length > 0 && prevUser !== input.userId) {
+        self._dataLayer.clear();
+        self._mutedMap.clear();
+      }
+      const token = await config.tokenProvider(input.userId);
+      await client.loginWithToken(input.userId, token);
+      self._kit.notifyPluginsLogin(input.userId);
+    });
+
+    kit.register(Ops.authLogout, async (_input: void): Promise<void> => {
+      const client = self._client;
+      if (client !== null) {
+        await client.logout(false);
+      }
+      self._dataLayer.clear();
+      self._mutedMap.clear();
+      self._kit.notifyPluginsLogout();
+    });
+
+    // ── 2. Conversation ─────────────────────────────────────────────────────
+
     kit.register(
       Ops.conversationLoadList,
       async (_input: ConversationLoadListInput): Promise<ConversationLoadListOutput> => {
         const client = self._client;
-        if (client === null) {
-          const emptyOut: ConversationLoadListOutput = { items: [] };
-          return emptyOut;
-        }
-        const cm = client.chatManager();
+        const cm = client !== null ? client.chatManager() : undefined;
         if (cm === undefined) {
           const emptyOut: ConversationLoadListOutput = { items: [] };
           return emptyOut;
@@ -265,33 +719,81 @@ export class EmKitSdk {
         const sdkConvs = cm.getAllConversationsBySort();
         const items: Conversation[] = [];
         for (let i = 0; i < sdkConvs.length; i++) {
-          items.push(sdkConvToKit(sdkConvs[i]));
+          const cid = sdkConvs[i].conversationId();
+          const muted = self._mutedMap.get(cid) === true;
+          items.push(sdkConvToKit(sdkConvs[i], muted));
         }
         self._dataLayer.setConversations(items);
-        const out: ConversationLoadListOutput = { items };
+        const out: ConversationLoadListOutput = { items: items };
         return out;
       }
     );
 
-    // conversation.markRead
-    kit.register(
-      Ops.conversationMarkRead as Op<ConversationMarkReadInput, Object>,
-      async (input: ConversationMarkReadInput): Promise<Object> => {
-        const client = self._client;
-        if (client === null) {
-          return new EmptyResult();
+    kit.register(Ops.conversationDelete, async (input: ConversationDeleteInput): Promise<void> => {
+      const client = self._client;
+      const cm = client !== null ? client.chatManager() : undefined;
+      if (cm !== undefined) {
+        cm.deleteConversation(input.conversationId, input.deleteMessages);
+        try {
+          await cm.deleteConversationFromServer(
+            input.conversationId,
+            kitConvTypeToSdk(input.type),
+            input.deleteMessages
+          );
+        } catch (_e) {
+          // 离线或服务端未同步会话时保留本地删除结果
         }
-        const cm = client.chatManager();
-        if (cm !== undefined) {
-          await cm.clearConversationUnreadMessageCount(input.conversationId);
-          self._dataLayer.setConversationUnread(input.type, input.conversationId, 0);
-        }
-        const voidResult: Object = new EmptyResult();
-        return voidResult;
       }
-    );
+      self._dataLayer.removeConversation(input.type, input.conversationId, input.deleteMessages);
+    });
 
-    // message.send
+    kit.register(Ops.conversationClearMessages, async (input: ConversationClearMessagesInput): Promise<void> => {
+      const client = self._client;
+      const cm = client !== null ? client.chatManager() : undefined;
+      if (cm !== undefined) {
+        const conv = cm.getConversation(input.conversationId, kitConvTypeToSdk(input.type), false);
+        if (conv !== undefined) {
+          conv.clearAllMessages();
+        }
+      }
+      self._dataLayer.clearConversationMessages(input.type, input.conversationId);
+    });
+
+    kit.register(Ops.conversationMarkRead, async (input: ConversationMarkReadInput): Promise<void> => {
+      const client = self._client;
+      const cm = client !== null ? client.chatManager() : undefined;
+      if (cm !== undefined) {
+        await cm.clearConversationUnreadMessageCount(input.conversationId);
+        self._dataLayer.setConversationUnread(input.type, input.conversationId, 0);
+      }
+    });
+
+    kit.register(Ops.conversationSetPinned, async (input: ConversationSetPinnedInput): Promise<void> => {
+      const client = self._client;
+      const cm = client !== null ? client.chatManager() : undefined;
+      if (cm !== undefined) {
+        await cm.pinConversation(input.conversationId, input.pinned);
+      }
+      self._dataLayer.setConversationPinned(input.type, input.conversationId, input.pinned);
+    });
+
+    kit.register(Ops.conversationSetMuted, async (input: ConversationSetMutedInput): Promise<void> => {
+      const client = self._client;
+      const pm = client !== null ? client.pushManager() : undefined;
+      if (pm !== undefined) {
+        const remind = input.muted ? PushRemindType.NONE : PushRemindType.ALL;
+        await pm.setSilentModeForConversation(
+          input.conversationId,
+          kitConvTypeToSdk(input.type),
+          remind
+        );
+      }
+      self._mutedMap.set(input.conversationId, input.muted);
+      self._dataLayer.setConversationMuted(input.type, input.conversationId, input.muted);
+    });
+
+    // ── 3. Message ──────────────────────────────────────────────────────────
+
     kit.register(
       Ops.messageSend,
       async (input: MessageSendInput): Promise<MessageSendOutput> => {
@@ -304,70 +806,49 @@ export class EmKitSdk {
           throw new Error('emkit: chatManager not available');
         }
 
-        const inputMsg = input.message;
-        const to = inputMsg.toUserId;
-        const sdkMsg = ChatMessage.createTextSendMessage(to, inputMsg.text);
-        if (sdkMsg === undefined) {
-          throw new Error('emkit: failed to create SDK message');
+        // 执行 beforeSend 中间件管道
+        const processed = await self._kit.runBeforeSend(input.message);
+        if (processed === null) {
+          throw new Error('emkit: message cancelled by beforeSend middleware');
         }
 
-        // 应用 ext
-        const extKeys = Object.keys(inputMsg.ext);
-        if (extKeys.length > 0) {
-          const extMap: Map<string, MessageExtType> = new Map();
-          for (let i = 0; i < extKeys.length; i++) {
-            extMap.set(extKeys[i], inputMsg.ext[extKeys[i]]);
-          }
-          sdkMsg.setExt(extMap);
-        }
-
+        const sdkMsg = kitMsgToSdkSend(processed);
         const localId = sdkMsg.getMsgId();
-        const convType = inputMsg.conversationType;
+        const convType = processed.conversationType;
         const currentUser = client.getCurrentUser();
+        const targetId = processed.to.length > 0 ? processed.to : processed.conversationId;
 
-        // 插入 sending 状态占位消息
         const sendingMsg: Message = {
           messageId: localId,
           localId: localId,
-          conversationId: to,
+          conversationId: targetId,
           conversationType: convType,
-          fromUserId: currentUser,
-          toUserId: to,
-          text: inputMsg.text,
-          status: KitMessageStatus.Sending,
-          serverTimestamp: Date.now(),
+          from: currentUser,
+          to: targetId,
+          type: processed.type,
+          text: processed.text,
+          attachment: processed.attachment,
+          location: processed.location,
+          card: processed.card,
+          timestamp: Date.now(),
           localTimestamp: Date.now(),
-          ext: inputMsg.ext,
+          status: MessageStatus.Sending,
+          direction: MessageDirection.Send,
+          ext: processed.ext,
         };
         self._dataLayer.upsertMessage(convType, sendingMsg);
 
         return new Promise<MessageSendOutput>((resolve, reject): void => {
           sdkMsg.setMessageStatusCallback({
             onSuccess: (): void => {
-              const serverId = sdkMsg.getMsgId();
-              const extFinal: Record<string, string> = {};
-              const sdkExt = sdkMsg.ext();
-              if (sdkExt !== null) {
-                sdkExt.forEach((v: MessageExtType, k: string): void => {
-                  extFinal[k] = String(v);
-                });
-              }
-              const sentMsg: Message = {
-                messageId: serverId,
-                localId: localId,
-                conversationId: sdkMsg.getConversationId(),
-                conversationType: convType,
-                fromUserId: sdkMsg.getFrom(),
-                toUserId: sdkMsg.getTo(),
-                text: inputMsg.text,
-                status: KitMessageStatus.Sent,
-                serverTimestamp: sdkMsg.getServerTimestamp(),
-                localTimestamp: sdkMsg.getLocalTimestamp(),
-                ext: extFinal,
-              };
+              const sentMsg = sdkMsgToKit(sdkMsg, convType);
+              sentMsg.localId = localId;
+              sentMsg.status = MessageStatus.Sent;
+              sentMsg.direction = MessageDirection.Send;
               self._dataLayer.swapMessageId(convType, sentMsg.conversationId, localId, sentMsg);
               self._refreshOneConv(client, sentMsg.conversationId, convType);
-              resolve({ message: sentMsg });
+              const out: MessageSendOutput = { message: sentMsg };
+              resolve(out);
             },
             onError: (code: number, error: string): void => {
               const failedMsg: Message = {
@@ -375,13 +856,18 @@ export class EmKitSdk {
                 localId: localId,
                 conversationId: sendingMsg.conversationId,
                 conversationType: convType,
-                fromUserId: sendingMsg.fromUserId,
-                toUserId: sendingMsg.toUserId,
-                text: inputMsg.text,
-                status: KitMessageStatus.Failed,
-                serverTimestamp: sendingMsg.serverTimestamp,
+                from: sendingMsg.from,
+                to: sendingMsg.to,
+                type: sendingMsg.type,
+                text: sendingMsg.text,
+                attachment: sendingMsg.attachment,
+                location: sendingMsg.location,
+                card: sendingMsg.card,
+                timestamp: sendingMsg.timestamp,
                 localTimestamp: sendingMsg.localTimestamp,
-                ext: inputMsg.ext,
+                status: MessageStatus.Failed,
+                direction: MessageDirection.Send,
+                ext: sendingMsg.ext,
               };
               self._dataLayer.upsertMessage(convType, failedMsg);
               reject(new Error('send failed code=' + String(code) + ' ' + error));
@@ -392,20 +878,27 @@ export class EmKitSdk {
       }
     );
 
-    // message.loadHistory
+    kit.register(
+      Ops.messageResend,
+      async (input: MessageResendInput): Promise<MessageResendOutput> => {
+        const existing = self._dataLayer.findMessageById(input.messageId);
+        if (existing === undefined) {
+          throw new Error('emkit: message not found for resend: ' + input.messageId);
+        }
+        const sendInput: MessageSendInput = { message: existing };
+        const out = await self._kit.run(Ops.messageSend, sendInput);
+        const resendOut: MessageResendOutput = { message: out.message };
+        return resendOut;
+      }
+    );
+
     kit.register(
       Ops.messageLoadHistory,
       async (input: MessageLoadHistoryInput): Promise<MessageLoadHistoryOutput> => {
         const client = self._client;
-        if (client === null) {
-          const emptyItems: Message[] = [];
-          const emptyOut: MessageLoadHistoryOutput = { items: emptyItems };
-          return emptyOut;
-        }
-        const cm = client.chatManager();
+        const cm = client !== null ? client.chatManager() : undefined;
         if (cm === undefined) {
-          const emptyItems: Message[] = [];
-          const emptyOut: MessageLoadHistoryOutput = { items: emptyItems };
+          const emptyOut: MessageLoadHistoryOutput = { items: [] };
           return emptyOut;
         }
         const sdkType = kitConvTypeToSdk(input.type);
@@ -413,34 +906,391 @@ export class EmKitSdk {
           input.conversationId,
           sdkType,
           input.limit,
-          input.beforeMessageId,
+          input.beforeMessageId ?? ''
         );
         const sdkMsgs = result.getResult();
-        const kitType = input.type;
         const items: Message[] = [];
         for (let i = 0; i < sdkMsgs.length; i++) {
-          const km = sdkMsgToKit(sdkMsgs[i], kitType);
-          km.status = KitMessageStatus.Received;
-          items.push(km);
+          items.push(sdkMsgToKit(sdkMsgs[i], input.type));
         }
-        // SDK 返回的历史消息顺序不保证，按 docs/data-layer.md §4 排序：serverTimestamp 升序，同时间按 messageId 升序
         items.sort((a: Message, b: Message): number => {
-          if (a.serverTimestamp !== b.serverTimestamp) {
-            return a.serverTimestamp - b.serverTimestamp;
+          if (a.timestamp !== b.timestamp) {
+            return a.timestamp - b.timestamp;
           }
-          if (a.messageId < b.messageId) {
-            return -1;
-          }
-          if (a.messageId > b.messageId) {
-            return 1;
-          }
-          return 0;
+          return a.messageId < b.messageId ? -1 : (a.messageId > b.messageId ? 1 : 0);
         });
-        self._dataLayer.mergeMessages(kitType, input.conversationId, items);
-        return { items };
+        self._dataLayer.mergeMessages(input.type, input.conversationId, items);
+        const out: MessageLoadHistoryOutput = { items: items };
+        return out;
       }
     );
+
+    kit.register(Ops.messageRecall, async (input: MessageRecallInput): Promise<void> => {
+      const client = self._client;
+      const cm = client !== null ? client.chatManager() : undefined;
+      if (cm === undefined) {
+        throw new Error('emkit: chatManager not available');
+      }
+      const sdkMsg = cm.getMessage(input.messageId);
+      if (sdkMsg === undefined) {
+        throw new Error('emkit: message not found in SDK DB: ' + input.messageId);
+      }
+      await cm.recallMessage(sdkMsg);
+      self._dataLayer.removeMessageById(input.messageId);
+      self._refreshConversations(client!);
+    });
+
+    kit.register(Ops.messageDelete, async (input: MessageDeleteInput): Promise<void> => {
+      const client = self._client;
+      const cm = client !== null ? client.chatManager() : undefined;
+      if (cm !== undefined) {
+        const sdkMsg = cm.getMessage(input.messageId);
+        if (sdkMsg !== undefined) {
+          const conv = cm.getConversation(sdkMsg.getConversationId(), undefined, false);
+          if (conv !== undefined) {
+            conv.removeMessage(input.messageId);
+          }
+        }
+      }
+      self._dataLayer.removeMessageById(input.messageId);
+      if (client !== null) {
+        self._refreshConversations(client);
+      }
+    });
+
+    kit.register(Ops.messageSendReadAck, async (input: MessageSendReadAckInput): Promise<void> => {
+      const client = self._client;
+      const cm = client !== null ? client.chatManager() : undefined;
+      if (cm === undefined) {
+        return;
+      }
+      const sdkMsg = cm.getMessage(input.messageId);
+      if (sdkMsg !== undefined) {
+        await cm.sendMessageReadReceipts(sdkMsg);
+      }
+    });
+
+    kit.register(
+      Ops.messageDownloadAttachment,
+      async (input: MessageDownloadAttachmentInput): Promise<MessageDownloadAttachmentOutput> => {
+        const client = self._client;
+        const cm = client !== null ? client.chatManager() : undefined;
+        if (cm === undefined) {
+          throw new Error('emkit: chatManager not available');
+        }
+        const sdkMsg = cm.getMessage(input.messageId);
+        if (sdkMsg === undefined) {
+          throw new Error('emkit: message not found: ' + input.messageId);
+        }
+        await cm.downloadAttachment(sdkMsg);
+        const body = sdkMsg.getBody();
+        let localPath = '';
+        if (body !== null && body instanceof FileMessageBody) {
+          localPath = body.getLocalPath();
+        }
+        const out: MessageDownloadAttachmentOutput = { localPath: localPath };
+        return out;
+      }
+    );
+
+    // ── 4. Contact & Friend Request ─────────────────────────────────────────
+
+    kit.register(Ops.contactLoadList, async (_input: void): Promise<ContactLoadListOutput> => {
+      const client = self._client;
+      const ctm = client !== null ? client.contactManager() : undefined;
+      if (ctm === undefined) {
+        const emptyOut: ContactLoadListOutput = { items: [] };
+        return emptyOut;
+      }
+      const ids = await ctm.allContacts();
+      let items: User[] = [];
+      if (self._config?.userInfoProvider !== undefined && ids.length > 0) {
+        try {
+          items = await self._config.userInfoProvider(ids);
+        } catch (_e) {
+          items = [];
+        }
+      }
+      if (items.length === 0) {
+        for (let i = 0; i < ids.length; i++) {
+          const cached = self._dataLayer.getUser(ids[i]);
+          items.push(cached !== undefined ? cached : { userId: ids[i] });
+        }
+      }
+      self._dataLayer.setContacts(items);
+      const out: ContactLoadListOutput = { items: items };
+      return out;
+    });
+
+    kit.register(
+      Ops.contactSearchUser,
+      async (input: ContactSearchUserInput): Promise<ContactSearchUserOutput> => {
+        const kw = input.keyword.trim();
+        if (kw.length === 0) {
+          return { items: [] };
+        }
+        if (self._config?.userInfoProvider !== undefined) {
+          try {
+            const users = await self._config.userInfoProvider([kw]);
+            if (users.length > 0) {
+              self._dataLayer.upsertUsers(users);
+              return { items: users };
+            }
+          } catch (_e) {
+            // 忽略资料查询失败，回退精确 ID 匹配
+          }
+        }
+        const exact: User = { userId: kw };
+        return { items: [exact] };
+      }
+    );
+
+    kit.register(Ops.contactSendRequest, async (input: ContactSendRequestInput): Promise<void> => {
+      const client = self._client;
+      const ctm = client !== null ? client.contactManager() : undefined;
+      if (ctm === undefined) {
+        throw new Error('emkit: contactManager not available');
+      }
+      await ctm.addContact(input.userId, input.reason ?? '');
+    });
+
+    kit.register(Ops.contactLoadRequests, async (_input: void): Promise<ContactLoadRequestsOutput> => {
+      const out: ContactLoadRequestsOutput = { items: self._dataLayer.getContactRequests() };
+      return out;
+    });
+
+    kit.register(Ops.contactAcceptRequest, async (input: ContactAcceptRequestInput): Promise<void> => {
+      const client = self._client;
+      const ctm = client !== null ? client.contactManager() : undefined;
+      if (ctm === undefined) {
+        throw new Error('emkit: contactManager not available');
+      }
+      await ctm.acceptInvitation(input.userId);
+      self._dataLayer.updateContactRequestStatus(input.userId, ContactRequestStatus.Accepted);
+      self._dataLayer.upsertContact({ userId: input.userId });
+    });
+
+    kit.register(Ops.contactDeclineRequest, async (input: ContactDeclineRequestInput): Promise<void> => {
+      const client = self._client;
+      const ctm = client !== null ? client.contactManager() : undefined;
+      if (ctm === undefined) {
+        throw new Error('emkit: contactManager not available');
+      }
+      await ctm.declineInvitation(input.userId);
+      self._dataLayer.updateContactRequestStatus(input.userId, ContactRequestStatus.Declined);
+    });
+
+    kit.register(Ops.contactRemove, async (input: ContactRemoveInput): Promise<void> => {
+      const client = self._client;
+      const ctm = client !== null ? client.contactManager() : undefined;
+      if (ctm === undefined) {
+        throw new Error('emkit: contactManager not available');
+      }
+      await ctm.deleteContact(input.userId, false);
+      self._dataLayer.removeContact(input.userId);
+    });
+
+    // ── 5. Group ────────────────────────────────────────────────────────────
+
+    kit.register(
+      Ops.groupLoadJoined,
+      async (_input: GroupLoadJoinedInput): Promise<GroupLoadJoinedOutput> => {
+        const client = self._client;
+        const gm = client !== null ? client.groupManager() : undefined;
+        if (gm === undefined) {
+          return { items: [] };
+        }
+        const sdkGroups = await gm.getAllGroups();
+        const items: Group[] = [];
+        for (let i = 0; i < sdkGroups.length; i++) {
+          items.push(sdkGroupToKit(sdkGroups[i]));
+        }
+        self._dataLayer.setGroups(items);
+        return { items: items };
+      }
+    );
+
+    kit.register(
+      Ops.groupFetchInfo,
+      async (input: GroupFetchInfoInput): Promise<GroupFetchInfoOutput> => {
+        const client = self._client;
+        const gm = client !== null ? client.groupManager() : undefined;
+        if (gm === undefined) {
+          throw new Error('emkit: groupManager not available');
+        }
+        const sdkGroup = await gm.fetchGroupFromServer(input.groupId);
+        const group = sdkGroupToKit(sdkGroup);
+        self._dataLayer.upsertGroup(group);
+        return { group: group };
+      }
+    );
+
+    kit.register(
+      Ops.groupCreate,
+      async (input: GroupCreateInput): Promise<GroupCreateOutput> => {
+        const client = self._client;
+        const gm = client !== null ? client.groupManager() : undefined;
+        if (gm === undefined) {
+          throw new Error('emkit: groupManager not available');
+        }
+        const opts = new GroupOptions();
+        opts.groupName = input.name;
+        opts.desc = input.description ?? '';
+        opts.members = input.memberIds.slice();
+        opts.allowInvites = input.allowMemberInvite;
+        opts.isPublic = false;
+        opts.inviteNeedConfirm = false;
+        const sdkGroup = await gm.createGroup(opts);
+        const group = sdkGroupToKit(sdkGroup);
+        self._dataLayer.upsertGroup(group);
+        return { groupId: group.groupId };
+      }
+    );
+
+    kit.register(Ops.groupUpdateInfo, async (input: GroupUpdateInfoInput): Promise<void> => {
+      const client = self._client;
+      const gm = client !== null ? client.groupManager() : undefined;
+      if (gm === undefined) {
+        throw new Error('emkit: groupManager not available');
+      }
+      let latest: SdkGroup | undefined = undefined;
+      if (input.name !== undefined) {
+        latest = await gm.changeGroupName(input.groupId, input.name);
+      }
+      if (input.description !== undefined) {
+        latest = await gm.changeGroupDescription(input.groupId, input.description);
+      }
+      if (input.announcement !== undefined) {
+        latest = await gm.updateGroupAnnouncement(input.groupId, input.announcement);
+      }
+      if (latest !== undefined) {
+        self._dataLayer.upsertGroup(sdkGroupToKit(latest));
+      }
+    });
+
+    kit.register(
+      Ops.groupLoadMembers,
+      async (input: GroupLoadMembersInput): Promise<GroupLoadMembersOutput> => {
+        const client = self._client;
+        const gm = client !== null ? client.groupManager() : undefined;
+        if (gm === undefined) {
+          return { items: [] };
+        }
+        const items: GroupMember[] = [];
+        let nextCursor: string | undefined = undefined;
+        try {
+          const res = await gm.fetchGroupMemberDetails(input.groupId, 50, input.cursor ?? '');
+          const list: SdkGroupMember[] = res.getResult();
+          for (let i = 0; i < list.length; i++) {
+            items.push({
+              groupId: input.groupId,
+              userId: list[i].memberId,
+              role: sdkRoleToKit(list[i].role),
+            });
+          }
+          const c: string = res.getNextCursor();
+          nextCursor = c.length > 0 ? c : undefined;
+        } catch (_e) {
+          // 降级到 fetchGroupMembers（返回纯 userId 列表）
+          const res = await gm.fetchGroupMembers(input.groupId, 50, input.cursor ?? '');
+          const ids = res.getResult();
+          const g = gm.getGroup(input.groupId);
+          const ownerId = g !== undefined ? g.owner() : '';
+          const admins = g !== undefined ? g.adminList() : [];
+          if (ownerId.length > 0 && (input.cursor === undefined || input.cursor.length === 0)) {
+            items.push({ groupId: input.groupId, userId: ownerId, role: GroupMemberRole.Owner });
+          }
+          for (let i = 0; i < ids.length; i++) {
+            const uid = ids[i];
+            if (uid === ownerId) {
+              continue;
+            }
+            const role = admins.indexOf(uid) >= 0 ? GroupMemberRole.Admin : GroupMemberRole.Member;
+            items.push({ groupId: input.groupId, userId: uid, role: role });
+          }
+          const c: string = res.getNextCursor();
+          nextCursor = c.length > 0 ? c : undefined;
+        }
+        self._dataLayer.upsertGroupMembers(input.groupId, items);
+        return { items: items, nextCursor: nextCursor };
+      }
+    );
+
+    kit.register(Ops.groupAddMembers, async (input: GroupAddMembersInput): Promise<void> => {
+      const client = self._client;
+      const gm = client !== null ? client.groupManager() : undefined;
+      if (gm === undefined) {
+        throw new Error('emkit: groupManager not available');
+      }
+      const updated = await gm.addUsersToGroup(input.groupId, input.userIds);
+      self._dataLayer.upsertGroup(sdkGroupToKit(updated));
+      const added: GroupMember[] = [];
+      for (let i = 0; i < input.userIds.length; i++) {
+        added.push({ groupId: input.groupId, userId: input.userIds[i], role: GroupMemberRole.Member });
+      }
+      self._dataLayer.upsertGroupMembers(input.groupId, added);
+    });
+
+    kit.register(Ops.groupRemoveMembers, async (input: GroupRemoveMembersInput): Promise<void> => {
+      const client = self._client;
+      const gm = client !== null ? client.groupManager() : undefined;
+      if (gm === undefined) {
+        throw new Error('emkit: groupManager not available');
+      }
+      const updated = await gm.removeUsersFromGroup(input.groupId, input.userIds);
+      self._dataLayer.upsertGroup(sdkGroupToKit(updated));
+      self._dataLayer.removeGroupMembers(input.groupId, input.userIds);
+    });
+
+    kit.register(Ops.groupSetAdmin, async (input: GroupSetAdminInput): Promise<void> => {
+      const client = self._client;
+      const gm = client !== null ? client.groupManager() : undefined;
+      if (gm === undefined) {
+        throw new Error('emkit: groupManager not available');
+      }
+      const updated = input.admin
+        ? await gm.addGroupAdmin(input.groupId, input.userId)
+        : await gm.removeGroupAdmin(input.groupId, input.userId);
+      self._dataLayer.upsertGroup(sdkGroupToKit(updated));
+      self._dataLayer.upsertGroupMembers(input.groupId, [{
+        groupId: input.groupId,
+        userId: input.userId,
+        role: input.admin ? GroupMemberRole.Admin : GroupMemberRole.Member,
+      }]);
+    });
+
+    kit.register(Ops.groupLeave, async (input: GroupLeaveInput): Promise<void> => {
+      const client = self._client;
+      const gm = client !== null ? client.groupManager() : undefined;
+      if (gm === undefined) {
+        throw new Error('emkit: groupManager not available');
+      }
+      await gm.leaveGroup(input.groupId);
+      self._dataLayer.removeGroup(input.groupId);
+    });
+
+    kit.register(Ops.groupDestroy, async (input: GroupDestroyInput): Promise<void> => {
+      const client = self._client;
+      const gm = client !== null ? client.groupManager() : undefined;
+      if (gm === undefined) {
+        throw new Error('emkit: groupManager not available');
+      }
+      await gm.destroyGroup(input.groupId);
+      self._dataLayer.removeGroup(input.groupId);
+    });
+
+    kit.register(Ops.groupTransferOwner, async (input: GroupTransferOwnerInput): Promise<void> => {
+      const client = self._client;
+      const gm = client !== null ? client.groupManager() : undefined;
+      if (gm === undefined) {
+        throw new Error('emkit: groupManager not available');
+      }
+      const updated = await gm.changeOwner(input.groupId, input.newOwnerId);
+      self._dataLayer.upsertGroup(sdkGroupToKit(updated));
+    });
   }
+
+  // ── 内部刷新辅助 ──────────────────────────────────────────────────────────
 
   private _refreshConversations(client: ChatClient): void {
     const cm = client.chatManager();
@@ -450,7 +1300,9 @@ export class EmKitSdk {
     const sdkConvs = cm.getAllConversationsBySort();
     const items: Conversation[] = [];
     for (let i = 0; i < sdkConvs.length; i++) {
-      items.push(sdkConvToKit(sdkConvs[i]));
+      const cid = sdkConvs[i].conversationId();
+      const muted = this._mutedMap.get(cid) === true;
+      items.push(sdkConvToKit(sdkConvs[i], muted));
     }
     this._dataLayer.setConversations(items);
   }
@@ -462,51 +1314,66 @@ export class EmKitSdk {
     }
     const sdkConv = cm.getConversation(conversationId, kitConvTypeToSdk(type), false);
     if (sdkConv !== undefined) {
-      this._dataLayer.upsertConversation(sdkConvToKit(sdkConv));
+      const muted = this._mutedMap.get(conversationId) === true;
+      this._dataLayer.upsertConversation(sdkConvToKit(sdkConv, muted));
     }
   }
 
-  /** kit.login: 经 auth.login op 登录（可被 intercept） */
+  // ── 登录 / 登出 / 卸载 ────────────────────────────────────────────────────
+
+  /** 登录（走 auth.login Op，支持宿主 intercept/override） */
   async login(userId: string): Promise<void> {
-    const input: AuthLoginInput = { userId };
+    const input: AuthLoginInput = { userId: userId };
     await this._kit.run(Ops.authLogin, input);
   }
 
-  /** kit.logout: SDK 登出并清空数据层 */
+  /** 登出（走 auth.logout Op，清空数据层但不清空宿主监听） */
   async logout(): Promise<void> {
-    const client = this._client;
-    if (client !== null) {
-      await client.logout(false);
-    }
-    this._dataLayer.clear();
+    await this._kit.run(Ops.authLogout, undefined);
   }
 
-  /** 移除所有 SDK 监听器并清空状态（reset 时调用） */
-  detach(): void {
+  private _removeSdkListeners(): void {
     const client = this._client;
-    if (client !== null) {
-      if (this._connListener !== null) {
-        client.removeConnectionListener(this._connListener);
+    if (client === null) {
+      return;
+    }
+    if (this._connListener !== null) {
+      client.removeConnectionListener(this._connListener);
+      this._connListener = null;
+    }
+    const cm = client.chatManager();
+    if (cm !== undefined) {
+      if (this._msgListener !== null) {
+        cm.removeMessageListener(this._msgListener);
+        this._msgListener = null;
       }
-      const cm = client.chatManager();
-      if (cm !== undefined) {
-        if (this._msgListener !== null) {
-          cm.removeMessageListener(this._msgListener);
-        }
-        if (this._convListener !== null) {
-          cm.removeConversationListener(this._convListener);
-        }
+      if (this._convListener !== null) {
+        cm.removeConversationListener(this._convListener);
+        this._convListener = null;
       }
     }
+    const ctm = client.contactManager();
+    if (ctm !== undefined && this._contactListener !== null) {
+      ctm.removeContactListener(this._contactListener);
+      this._contactListener = null;
+    }
+    const gm = client.groupManager();
+    if (gm !== undefined && this._groupListener !== null) {
+      gm.removeListener(this._groupListener);
+      this._groupListener = null;
+    }
+  }
+
+  /** 卸载全部 SDK 监听与状态（供测试重置用） */
+  detach(): void {
+    this._removeSdkListeners();
     this._client = null;
     this._config = null;
-    this._connListener = null;
-    this._msgListener = null;
-    this._convListener = null;
     this._connChangedListeners = [];
+    this._mutedMap.clear();
     this._dataLayer.clear();
   }
 }
 
-/** emKitSdk — global singleton */
+/** 全局唯一 EmKitSdk 单例 */
 export const emKitSdk: EmKitSdk = new EmKitSdk(emKit);

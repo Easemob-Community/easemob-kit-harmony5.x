@@ -1,18 +1,5 @@
-import { UserProfilePage, RequestComposePage } from '@emkit/harmony';
+import { EmKitPageBuilder } from '@emkit/harmony';
 import { sharedNavStack } from '../NavStackHolder';
-
-/**
- * pageBuilder — registers emkit's NavDestination pages so NavPathStack.pushPathByName
- * works from HarmonyNavAdapter in T2/T3 real-UI tests.
- */
-@Builder
-function pageBuilder(name: string, param: Object) {
-  if (name === 'UserProfilePage') {
-    UserProfilePage()
-  } else if (name === 'RequestComposePage') {
-    RequestComposePage()
-  }
-}
 
 @Entry
 @Component
@@ -31,7 +18,7 @@ struct Index {
       .height('100%')
       .justifyContent(FlexAlign.Center)
     }
-    .navDestination(pageBuilder)
+    .navDestination(EmKitPageBuilder)
     .mode(NavigationMode.Stack)
   }
 }

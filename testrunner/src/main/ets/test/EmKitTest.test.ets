@@ -20,7 +20,27 @@ import {
   StepDef,
   StepResult,
   FlowCtx,
-  okResult
+  okResult,
+  EmKitPlugin,
+  EmKitPluginApi,
+  createBuiltinPlugins,
+  Ops,
+  EventNames,
+  FeatureIds,
+  FeatureUnavailablePayload,
+  ActionListIds,
+  ComposerPlusActions,
+  CatalogIntents,
+  ComposerPlusActionPayload,
+  ConversationType,
+  Message,
+  MessageType,
+  MessageStatus,
+  MessageDirection,
+  DataLayer,
+  ContactRequestStatus,
+  GroupMemberRole,
+  LocationPickOutput,
 } from '@emkit/harmony';
 import { sharedNavStack } from '../NavStackHolder';
 
@@ -386,7 +406,8 @@ export default function emkitTest() {
         handlerCalled = true;
       });
 
-      await emKit.intents.emit(groupMemberTap, { groupId: 'g1', userId: 'u1' });
+      const tapP: GroupMemberTapPayload = { groupId: 'g1', userId: 'u1' };
+      await emKit.intents.emit(groupMemberTap, tapP);
 
       expect(handlerCalled).assertTrue();
       expect(capturedGroupId).assertEqual('g1');
@@ -477,6 +498,162 @@ export default function emkitTest() {
       fakeAdapter.submitBack(); // cancel
       await flowP;
       expect(emKit.sessions.size).assertEqual(0);
+      done();
+    });
+
+    // ── T11: 插件机制（内置替换 + 第三方冲突检测 + replaces 声明） ────────────
+    it('T11_plugin_ownership_and_replaces', 0, async (done: Function) => {
+      emKit.reset();
+      emKit.installPlugins(createBuiltinPlugins(emKit));
+      expect(emKit.hasPlugin('builtin.location')).assertTrue();
+
+      // 第三方插件 A 替换内置位置插件（正常情况，不报错）
+      const amapPlugin: EmKitPlugin = {
+        id: 'plugin.amap',
+        version: '1.0.0',
+        install: (api: EmKitPluginApi): void => {
+          api.overrideOp(Ops.locationPick, async (_in: void): Promise<LocationPickOutput> => {
+            return { location: { latitude: 31.23, longitude: 121.47, name: '高德位置' } };
+          });
+        },
+      };
+      emKit.installPlugins([amapPlugin]);
+      const locRes = await emKit.run(Ops.locationPick, undefined);
+      expect(locRes.location.name ?? '').assertEqual('高德位置');
+
+      // 第三方插件 B 未声明 replaces 覆盖同一 Op → 必须抛出冲突错误
+      const baiduConflict: EmKitPlugin = {
+        id: 'plugin.baidu',
+        version: '1.0.0',
+        install: (api: EmKitPluginApi): void => {
+          api.overrideOp(Ops.locationPick, async (_in: void): Promise<LocationPickOutput> => {
+            return { location: { latitude: 39.9, longitude: 116.4, name: '百度位置' } };
+          });
+        },
+      };
+      let conflictCaught = false;
+      try {
+        emKit.installPlugins([baiduConflict]);
+      } catch (e) {
+        conflictCaught = (e instanceof Error) && e.message.indexOf('plugin.amap') >= 0 && e.message.indexOf('plugin.baidu') >= 0;
+      }
+      expect(conflictCaught).assertTrue();
+
+      // 声明 replaces 后正常替换
+      const baiduReplace: EmKitPlugin = {
+        id: 'plugin.baidu.replace',
+        version: '1.0.0',
+        replaces: ['plugin.amap'],
+        install: (api: EmKitPluginApi): void => {
+          api.overrideOp(Ops.locationPick, async (_in: void): Promise<LocationPickOutput> => {
+            return { location: { latitude: 39.9, longitude: 116.4, name: '百度替换位置' } };
+          });
+        },
+      };
+      emKit.installPlugins([baiduReplace]);
+      const locRes2 = await emKit.run(Ops.locationPick, undefined);
+      expect(locRes2.location.name ?? '').assertEqual('百度替换位置');
+      done();
+    });
+
+    // ── T12: 消息中间件（beforeSend 改写/取消 + afterReceive 过滤） ──────────
+    it('T12_message_middlewares', 0, async (done: Function) => {
+      emKit.reset();
+      emKit.addBeforeSend(async (msg: Message): Promise<Message | null> => {
+        if (msg.text === 'BLOCK') {
+          return null;
+        }
+        msg.ext['mw'] = 'applied';
+        return msg;
+      });
+      emKit.addAfterReceive(async (msg: Message): Promise<Message | null> => {
+        return msg.text === 'SPAM' ? null : msg;
+      });
+
+      const ext1: Record<string, string> = {};
+      const m1: Message = {
+        messageId: '1',
+        localId: '1',
+        conversationId: 'u2',
+        conversationType: ConversationType.Single,
+        from: 'u1',
+        to: 'u2',
+        type: MessageType.Text,
+        text: 'hello',
+        timestamp: 1,
+        localTimestamp: 1,
+        status: MessageStatus.Sending,
+        direction: MessageDirection.Send,
+        ext: ext1,
+      };
+      const out1 = await emKit.runBeforeSend(m1);
+      expect(out1 !== null).assertTrue();
+      expect(out1!.ext['mw']).assertEqual('applied');
+
+      m1.text = 'BLOCK';
+      const outBlocked = await emKit.runBeforeSend(m1);
+      expect(outBlocked === null).assertTrue();
+
+      m1.text = 'SPAM';
+      const outSpam = await emKit.runAfterReceive(m1);
+      expect(outSpam === null).assertTrue();
+      done();
+    });
+
+    // ── T13: 后续期入口发出 feature.unavailable 事件 ─────────────────────────
+    it('T13_feature_unavailable_event', 0, async (done: Function) => {
+      emKit.reset();
+      emKit.installPlugins(createBuiltinPlugins(emKit));
+
+      let unavailableFeature = '';
+      emKit.onEvent(EventNames.featureUnavailable, (payload: Object): void => {
+        const p = payload as FeatureUnavailablePayload;
+        unavailableFeature = p.feature;
+      });
+
+      // 检查加号面板包含一期与后续期动作
+      const plusActions = emKit.getActions(ActionListIds.composerPlus);
+      expect(plusActions.length).assertLargerOrEqual(8);
+
+      const tapPayload: ComposerPlusActionPayload = {
+        actionId: ComposerPlusActions.callVideo,
+        conversationId: 'u2',
+        type: ConversationType.Single,
+      };
+      await emKit.intents.emit(CatalogIntents.composerPlusAction, tapPayload);
+      expect(unavailableFeature).assertEqual(FeatureIds.callVideo);
+      done();
+    });
+
+    // ── T14: DataLayer 全实体（联系人/好友申请/群组/群成员） ──────────────────
+    it('T14_datalayer_entities', 0, async (done: Function) => {
+      const dl = new DataLayer();
+      dl.upsertContact({ userId: 'alice', nickname: 'Alice' });
+      expect(dl.getContacts().length).assertEqual(1);
+
+      dl.upsertContactRequest({
+        userId: 'bob',
+        reason: 'hi',
+        timestamp: 100,
+        status: ContactRequestStatus.Pending,
+      });
+      dl.updateContactRequestStatus('bob', ContactRequestStatus.Accepted);
+      expect(dl.getContactRequests()[0].status).assertEqual(ContactRequestStatus.Accepted);
+
+      dl.upsertGroup({ groupId: 'g1', name: '测试群', memberCount: 2, ownerId: 'alice' });
+      dl.upsertGroupMembers('g1', [
+        { groupId: 'g1', userId: 'alice', role: GroupMemberRole.Owner },
+        { groupId: 'g1', userId: 'bob', role: GroupMemberRole.Member },
+      ]);
+      expect(dl.getGroup('g1')?.name ?? '').assertEqual('测试群');
+      expect(dl.getGroupMembers('g1').length).assertEqual(2);
+
+      dl.removeGroupMembers('g1', ['bob']);
+      expect(dl.getGroupMembers('g1').length).assertEqual(1);
+
+      dl.clear();
+      expect(dl.getContacts().length).assertEqual(0);
+      expect(dl.getGroups().length).assertEqual(0);
       done();
     });
 

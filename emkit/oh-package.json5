@@ -1,8 +1,8 @@
 {
   "modelVersion": "6.0.0",
   "name": "@emkit/harmony",
-  "version": "0.1.0",
-  "description": "emkit spike HAR for HarmonyOS",
+  "version": "0.2.0",
+  "description": "环信 UIKit 5.x 鸿蒙端组件库（@emkit/harmony）",
   "main": "src/main/ets/Index.ets",
   "author": "",
   "license": "Apache-2.0",

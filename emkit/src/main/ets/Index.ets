@@ -1,6 +1,6 @@
-// Public API surface for @emkit/harmony
+// @emkit/harmony 公开 API 入口（一期正式版 0.2.0）
 
-// Core types
+// 核心框架
 export { Op } from './core/Op';
 export { Intent } from './core/Intent';
 export { EmFlow, FlowCtx, StepDef } from './core/EmFlow';
@@ -11,48 +11,241 @@ export { EmKit, emKit, FlowEvent } from './core/EmKit';
 export { KitConfig } from './core/KitConfig';
 export { EmKitSdk, emKitSdk } from './core/EmKitSdk';
 
-// Navigation adapter
+// 插件机制与扩展点
+export {
+  ActionStyle,
+  ActionPlacement,
+  EmAction,
+  ActionListModifier,
+  BeforeSendMiddleware,
+  AfterReceiveMiddleware,
+  MessageSummaryRenderer,
+  KitEventListener,
+  EmKitPluginApi,
+  EmKitPlugin,
+} from './core/Plugin';
+export {
+  createBuiltinPlugins,
+  createBuiltinCorePlugin,
+  createBuiltinLocationPlugin,
+  createBuiltinCardPlugin,
+  createBuiltinFilePlugin,
+  createBuiltinMediaPlugin,
+  createBuiltinVoicePlugin,
+} from './plugins/BuiltinPlugins';
+
+// 导航适配层
 export { HarmonyNavAdapter } from './adapter/HarmonyNavAdapter';
 
-// Built-in NavDestination pages (exported so testrunner can register them in its Navigation)
+// 数据层
+export {
+  DataLayer,
+  ConversationListListener,
+  MessageWindowListener,
+  ContactListListener,
+  ContactRequestListListener,
+  GroupListListener,
+  GroupMemberListListener,
+} from './data/DataLayer';
+
+// 一期 ArkUI 页面与路由构建器
+export { ChatPageParam, GroupPageParam, UserProfileDirectParam } from './pages/PageParams';
+export { ComposerPlusPanel } from './pages/ComposerPlusPanel';
+export { ConversationListPage } from './pages/ConversationListPage';
+export { ChatPage, ChatPageBuilder } from './pages/ChatPage';
+export { ContactListPage } from './pages/ContactListPage';
+export { ContactRequestListPage, ContactRequestListPageBuilder } from './pages/ContactRequestListPage';
 export { UserProfilePage, UserProfilePageBuilder } from './pages/UserProfilePage';
 export { RequestComposePage, RequestComposePageBuilder } from './pages/RequestComposePage';
+export { GroupListPage, GroupListPageBuilder } from './pages/GroupListPage';
+export { GroupDetailPage, GroupDetailPageBuilder } from './pages/GroupDetailPage';
+export { GroupMemberListPage, GroupMemberListPageBuilder } from './pages/GroupMemberListPage';
+export { GroupInfoFormPage, GroupInfoFormPageBuilder } from './pages/GroupInfoFormPage';
+export { NewChatPage, NewChatPageBuilder } from './pages/NewChatPage';
+export { EmKitPageBuilder } from './pages/EmKitPageBuilder';
 
-// Scenario (spike-only)
+// Spike 兼容导出（保留供 T1–T10 回归用例使用）
 export { FakeSdk, fakeSdk, FriendRequestCall } from './scenario/FakeSdk';
 export { contactSendRequest, SendRequestInput, SendRequestOutput } from './scenario/Ops';
-export { groupMemberTap, GroupMemberTapPayload } from './scenario/Intents';
+export { groupMemberTap, GroupMemberTapPayload as SpikeGroupMemberTapPayload } from './scenario/Intents';
 export { ContactAddData } from './scenario/ContactAddData';
 export { setupScenario, FakeStep, userProfileStep, requestComposeStep } from './scenario/Flows';
 
-// Catalog (copied from spec/generated/arkts/Catalog.ets, version 0.1.0)
+// 定稿 Catalog 全部导出（对齐 spec/generated/arkts/Catalog.ets）
 export {
-  Ops,
-  Intents as CatalogIntents,
-  EventNames,
   ConversationType,
+  CandidateSource,
+  CaptureMode,
+  PermissionKind,
   ConnectionState as KitConnectionState,
-  ConnectionChangedPayload,
-  AuthLoginInput,
-  ConversationLoadListInput,
-  ConversationLoadListOutput,
-  ConversationMarkReadInput,
-  MessageSendInput,
-  MessageSendOutput,
-  MessageLoadHistoryInput,
-  MessageLoadHistoryOutput,
-} from './catalog/Catalog';
-
-// Data layer entities
-export {
+  MessageType,
+  MessageStatus,
+  MessageDirection,
+  GroupMemberRole,
+  ContactRequestStatus,
   Conversation,
   Message,
   User,
+  ContactRequest,
   Group,
   GroupMember,
-  ContactRequest,
-  KitMessageStatus,
-} from './catalog/Models';
-
-// Data layer
-export { DataLayer, ConversationListListener, MessageWindowListener } from './data/DataLayer';
+  Location,
+  Attachment,
+  MediaFile,
+  UserCard,
+  AuthLoginInput,
+  ConversationLoadListInput,
+  ConversationLoadListOutput,
+  ConversationDeleteInput,
+  ConversationClearMessagesInput,
+  ConversationMarkReadInput,
+  ConversationSetPinnedInput,
+  ConversationSetMutedInput,
+  MessageSendInput,
+  MessageSendOutput,
+  MessageResendInput,
+  MessageResendOutput,
+  MessageLoadHistoryInput,
+  MessageLoadHistoryOutput,
+  MessageRecallInput,
+  MessageDeleteInput,
+  MessageSendReadAckInput,
+  MessageDownloadAttachmentInput,
+  MessageDownloadAttachmentOutput,
+  ContactLoadListOutput,
+  ContactSearchUserInput,
+  ContactSearchUserOutput,
+  ContactSendRequestInput,
+  ContactLoadRequestsOutput,
+  ContactAcceptRequestInput,
+  ContactDeclineRequestInput,
+  ContactRemoveInput,
+  GroupLoadJoinedInput,
+  GroupLoadJoinedOutput,
+  GroupFetchInfoInput,
+  GroupFetchInfoOutput,
+  GroupCreateInput,
+  GroupCreateOutput,
+  GroupUpdateInfoInput,
+  GroupLoadMembersInput,
+  GroupLoadMembersOutput,
+  GroupAddMembersInput,
+  GroupRemoveMembersInput,
+  GroupSetAdminInput,
+  GroupLeaveInput,
+  GroupDestroyInput,
+  GroupTransferOwnerInput,
+  MembersSelectInput,
+  MembersSelectOutput,
+  ContactPickInput,
+  ContactPickOutput,
+  MediaPickImageInput,
+  MediaPickImageOutput,
+  MediaPickVideoOutput,
+  MediaCaptureInput,
+  MediaCaptureOutput,
+  FilePickOutput,
+  LocationPickOutput,
+  LocationViewInput,
+  VoiceRecordInput,
+  VoiceRecordOutput,
+  DialogConfirmInput,
+  DialogConfirmOutput,
+  ContactAddFlowInput,
+  ContactAddFlowData,
+  ContactRemoveFlowInput,
+  ContactRemoveFlowData,
+  ConversationDeleteFlowInput,
+  ConversationDeleteFlowData,
+  GroupCreateFlowData,
+  GroupCreateFlowOutput,
+  GroupInviteFlowInput,
+  GroupInviteFlowData,
+  GroupKickFlowInput,
+  GroupKickFlowData,
+  GroupLeaveFlowInput,
+  GroupLeaveFlowData,
+  GroupDestroyFlowInput,
+  GroupDestroyFlowData,
+  GroupTransferFlowInput,
+  GroupTransferFlowData,
+  MessageSendImageFlowInput,
+  MessageSendImageFlowData,
+  MessageSendVideoFlowInput,
+  MessageSendVideoFlowData,
+  MessageSendCaptureFlowInput,
+  MessageSendCaptureFlowData,
+  MessageSendFileFlowInput,
+  MessageSendFileFlowData,
+  MessageSendLocationFlowInput,
+  MessageSendLocationFlowData,
+  MessageSendCardFlowInput,
+  MessageSendCardFlowData,
+  MessageSendVoiceFlowInput,
+  MessageSendVoiceFlowData,
+  MessageRecallFlowInput,
+  MessageRecallFlowData,
+  ConversationTapPayload,
+  ConversationLongPressPayload,
+  ContactTapPayload,
+  ContactRequestTapPayload,
+  GroupMemberTapPayload,
+  GroupMemberLongPressPayload,
+  GroupMemberViewProfilePayload,
+  MessageAvatarTapPayload,
+  MessageTapPayload,
+  MessageLongPressPayload,
+  ChatInfoTapPayload,
+  UserProfileAddContactPayload,
+  UserProfileSendMessagePayload,
+  GroupDetailMembersTapPayload,
+  ComposerPlusActionPayload,
+  NewChatContactTapPayload,
+  FlowCompletedPayload,
+  FlowCancelledPayload,
+  FlowFailedPayload,
+  OpStartedPayload,
+  OpFinishedPayload,
+  FeatureUnavailablePayload,
+  FeatureCustomPayload,
+  PermissionDeniedPayload,
+  FeedbackPayload,
+  ConnectionChangedPayload,
+  Ops,
+  Intents as CatalogIntents,
+  PageIds,
+  EventNames,
+  FeatureIds,
+  SlotIds,
+  ActionListIds,
+  MessageTypeIds,
+  BuiltinPluginIds,
+  FlowNames,
+  ContactAddFlowSteps,
+  ContactRemoveFlowSteps,
+  ConversationDeleteFlowSteps,
+  GroupCreateFlowSteps,
+  GroupInviteFlowSteps,
+  GroupKickFlowSteps,
+  GroupLeaveFlowSteps,
+  GroupDestroyFlowSteps,
+  GroupTransferFlowSteps,
+  MessageSendImageFlowSteps,
+  MessageSendVideoFlowSteps,
+  MessageSendCaptureFlowSteps,
+  MessageSendFileFlowSteps,
+  MessageSendLocationFlowSteps,
+  MessageSendCardFlowSteps,
+  MessageSendVoiceFlowSteps,
+  MessageRecallFlowSteps,
+  ComposerPlusActions,
+  MessageLongPressActions,
+  ConversationLongPressActions,
+  ConversationSwipeActions,
+  ChatHeaderActionsActions,
+  UserProfileActionsActions,
+  GroupDetailActionsActions,
+  GroupMemberActionsActions,
+  FlowStepSpec,
+  FlowStepSpecs,
+} from './catalog/Catalog';
