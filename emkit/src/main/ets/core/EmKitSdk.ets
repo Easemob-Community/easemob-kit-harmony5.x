@@ -15,6 +15,7 @@ import {
   MessageExtType,
 } from '@easemob/chatsdk';
 import { ConnectionState as SdkConnState } from '@easemob/chatsdk';
+import { DataSyncType } from '@easemob/chatsdk';
 import { Conversation as SdkConversation } from '@easemob/chatsdk';
 import { EmKit, emKit } from './EmKit';
 import { Op } from './Op';
@@ -185,6 +186,15 @@ export class EmKitSdk {
       },
       onDisconnected: (_code: number): void => {
         self._emitConnChanged(KitConnState.Disconnected);
+      },
+      onDataSyncFinish: (type: DataSyncType, errorCode: number): void => {
+        // SDK auto-syncs the conversation list after login (default dataSyncType).
+        if (errorCode === 0 && type === DataSyncType.CONVERSATIONS) {
+          self._refreshConversations(client);
+        }
+      },
+      onOfflineMessageSyncFinish: (): void => {
+        self._refreshConversations(client);
       },
     };
     this._connListener = connListener;
