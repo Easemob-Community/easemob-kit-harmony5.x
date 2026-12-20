@@ -400,6 +400,19 @@ function sdkGroupToKit(g: SdkGroup): Group {
 /** 连接状态监听器类型 */
 type ConnChangedListener = (payload: ConnectionChangedPayload) => void;
 
+/** 附件上传进度监听器类型（key 为 messageId/localId，value 为 0–100 整数进度） */
+type UploadProgressListener = (progressMap: Record<string, number>) => void;
+
+/** 判断消息类型是否携带可上传附件 */
+function isAttachmentMessageType(t: MessageType): boolean {
+  return (
+    t === MessageType.Image ||
+    t === MessageType.Video ||
+    t === MessageType.File ||
+    t === MessageType.Voice
+  );
+}
+
 /** 无负载事件占位 */
 class EmptyEventPayload {}
 
@@ -424,6 +437,10 @@ export class EmKitSdk {
   private _contactListener: ContactListener | null = null;
   private _groupListener: GroupListener | null = null;
   private _connChangedListeners: ConnChangedListener[] = [];
+  // 正在上传中的附件实时进度表（key 为 localId/messageId，value 为 0–100）
+  private _uploadProgress: Map<string, number> = new Map();
+  // 附件上传进度订阅者列表（登出时不强制清空，由页面自行取消订阅）
+  private _uploadProgressListeners: UploadProgressListener[] = [];
 
   constructor(kit: EmKit) {
     this._kit = kit;
@@ -447,6 +464,54 @@ export class EmKitSdk {
   /** 注册 connection.changed 事件监听（登出时不清空） */
   onConnectionChanged(listener: ConnChangedListener): void {
     this._connChangedListeners.push(listener);
+  }
+
+  /** 订阅全附件发送上传实时进度变更，返回取消订阅函数 */
+  subscribeUploadProgress(listener: UploadProgressListener): () => void {
+    this._uploadProgressListeners.push(listener);
+    // 订阅时立即同步一份当前进度快照，保证进入页面即可看到进行中的上传
+    listener(this._buildUploadProgressSnapshot());
+    return (): void => {
+      const idx = this._uploadProgressListeners.indexOf(listener);
+      if (idx >= 0) {
+        this._uploadProgressListeners.splice(idx, 1);
+      }
+    };
+  }
+
+  /** 构建只读快照 Record，供 ArkUI @State 响应式更新 */
+  private _buildUploadProgressSnapshot(): Record<string, number> {
+    const snapshot: Record<string, number> = {};
+    this._uploadProgress.forEach((pct: number, key: string): void => {
+      snapshot[key] = pct;
+    });
+    return snapshot;
+  }
+
+  /** 更新或清理单条附件消息的上传进度，并广播给全部订阅者 */
+  private _updateUploadProgress(key: string, percent: number | undefined): void {
+    if (percent !== undefined) {
+      const clamped = Math.max(0, Math.min(100, Math.round(percent)));
+      this._uploadProgress.set(key, clamped);
+    } else {
+      this._uploadProgress.delete(key);
+    }
+    const snapshot = this._buildUploadProgressSnapshot();
+    for (let i = 0; i < this._uploadProgressListeners.length; i++) {
+      this._uploadProgressListeners[i](snapshot);
+    }
+  }
+
+  /** 清空全部上传进度记录并广播空快照 */
+  private _clearUploadProgress(): void {
+    if (this._uploadProgress.size === 0) {
+      return;
+    }
+    this._uploadProgress.clear();
+    const emptySnapshot: Record<string, number> = {};
+    for (let i = 0; i < this._uploadProgressListeners.length; i++) {
+      this._uploadProgressListeners[i](emptySnapshot);
+    }
   }
 
   private _emitConnChanged(state: KitConnState): void {
@@ -691,6 +756,7 @@ export class EmKitSdk {
       if (prevUser.length > 0 && prevUser !== input.userId) {
         self._dataLayer.clear();
         self._mutedMap.clear();
+        self._clearUploadProgress();
       }
       const token = await config.tokenProvider(input.userId);
       await client.loginWithToken(input.userId, token);
@@ -704,6 +770,7 @@ export class EmKitSdk {
       }
       self._dataLayer.clear();
       self._mutedMap.clear();
+      self._clearUploadProgress();
       self._kit.notifyPluginsLogout();
     });
 
@@ -840,9 +907,25 @@ export class EmKitSdk {
         };
         self._dataLayer.upsertMessage(convType, sendingMsg);
 
+        // 附件类消息（图片、视频、文件、语音）在发送开始时初始化 0% 上传进度
+        const hasAttachment = isAttachmentMessageType(processed.type);
+        if (hasAttachment) {
+          self._updateUploadProgress(localId, 0);
+        }
+
         return new Promise<MessageSendOutput>((resolve, reject): void => {
           sdkMsg.setMessageStatusCallback({
+            onProgress: (progress: number): void => {
+              // 接入环信 SDK 实时上传进度回调并广播给订阅方（如 ChatPage）
+              if (hasAttachment) {
+                self._updateUploadProgress(localId, progress);
+              }
+            },
             onSuccess: (): void => {
+              // 发送成功后移除上传进度条目，切换为已上传/已发送态
+              if (hasAttachment) {
+                self._updateUploadProgress(localId, undefined);
+              }
               const sentMsg = sdkMsgToKit(sdkMsg, convType);
               sentMsg.localId = localId;
               sentMsg.status = MessageStatus.Sent;
@@ -853,6 +936,10 @@ export class EmKitSdk {
               resolve(out);
             },
             onError: (code: number, error: string): void => {
+              // 发送失败后同样清理上传进度条目，恢复失败重发态
+              if (hasAttachment) {
+                self._updateUploadProgress(localId, undefined);
+              }
               const failedMsg: Message = {
                 messageId: localId,
                 localId: localId,
@@ -1395,6 +1482,8 @@ export class EmKitSdk {
     this._client = null;
     this._config = null;
     this._connChangedListeners = [];
+    this._uploadProgress.clear();
+    this._uploadProgressListeners = [];
     this._mutedMap.clear();
     this._dataLayer.clear();
   }

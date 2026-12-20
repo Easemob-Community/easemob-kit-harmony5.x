@@ -1,9 +1,10 @@
-// 聊天页（单聊、群聊通用，对齐设计稿翡翠绿主题与 iOS v0.2.2 富媒体气泡标准）：
+// 聊天页（单聊、群聊通用，对齐设计稿翡翠绿主题与 iOS v0.2.3 富媒体气泡与输入栏标准）：
 // - 居中时间分组条（相邻消息间隔 > 5 分钟，显示 HH:mm / 昨天 HH:mm / 星期X HH:mm / M月d日 HH:mm）
-// - 微信风视频三态气泡（封面 + 底部渐变 + M:SS 时长 + 播放/下载/环形进度条三态）
-// - 微信风文件卡片（纯白圆角卡片 + 2 行文件名 + 大小/下载进度 + 后缀着色文档图标）
-// - 纯净圆角图片气泡（无绿/白外框，支持点击大图预览）
-// - 微信风语音条（弹性宽度 + 三道声波 1→2→3 逐级律动动画 + 秒数）
+// - 微信风视频三态气泡（封面 + 底部渐变 + M:SS 时长 + 播放/下载/上传与下载环形进度条）
+// - 微信风文件卡片（纯白圆角卡片 + 2 行文件名 + 收发方区分上传/下载进度与文案 + 后缀着色文档图标）
+// - 纯净圆角图片气泡（无绿/白外框，支持上传/下载实时进度遮罩与点击大图预览）
+// - 微信风语音条（弹性宽度 + 三道声波 1→2→3 逐级律动动画 + 上传/下载双进度 + 秒数）
+// - 底部输入栏（语音/表情/加号三按钮统一图标尺寸 + 多行 TextArea 自动增高 + VerticalAlign.Bottom 底对齐）
 // - 位置地图卡片（优先走宿主自定义气泡渲染器，内置支持 ext.thumbnailUrl 动态地图渲染）
 // - 保留全部 6 个 @BuilderParam 扩展插槽与长按操作菜单
 
@@ -45,6 +46,11 @@ function emptySlotBuilder() {}
 
 @Builder
 function emptyMsgSlotBuilder(_msg: Message) {}
+
+/** 底部输入栏图标按钮统一尺寸（vp） */
+const COMPOSER_ICON_BTN_SIZE: number = 36;
+/** 底部输入栏三枚图标按钮统一字号（vp），确保视觉大小完全一致 */
+const COMPOSER_ICON_FONT_SIZE: number = 18;
 
 /** 内置常用表情快捷列表 */
 const QUICK_EMOJIS: string[] = [
@@ -224,7 +230,8 @@ export struct ChatPage {
   @State private _showPlusPanel: boolean = false;
   @State private _selectedMsg: Message | null = null;
 
-  // 富媒体交互态：附件下载进度（0–100）、语音声波律动动画、大图/视频预览遮罩
+  // 富媒体交互态：附件上传进度（0–100）、附件下载进度（0–100）、语音声波律动动画、大图/视频预览遮罩
+  @State private _uploadProgress: Record<string, number> = {};
   @State private _downloadProgress: Record<string, number> = {};
   @State private _playingVoiceId: string = '';
   @State private _voiceWaveStep: number = 3;
@@ -233,6 +240,7 @@ export struct ChatPage {
 
   private _listScroller: Scroller = new Scroller();
   private _unsub: (() => void) | null = null;
+  private _unsubUpload: (() => void) | null = null;
   private _voiceAnimTimer: number = -1;
   private _voiceStopTimer: number = -1;
 
@@ -245,6 +253,13 @@ export struct ChatPage {
     if (this._unsub !== null) {
       this._unsub();
     }
+    if (this._unsubUpload !== null) {
+      this._unsubUpload();
+    }
+    // 订阅全附件发送上传实时进度，驱动图片/视频/文件/语音气泡上传态刷新
+    this._unsubUpload = emKitSdk.subscribeUploadProgress((progressMap: Record<string, number>): void => {
+      this._uploadProgress = progressMap;
+    });
     this._unsub = emKitSdk.dataLayer.subscribeMessages(
       this._convType,
       this._conversationId,
@@ -278,6 +293,10 @@ export struct ChatPage {
       this._unsub();
       this._unsub = null;
     }
+    if (this._unsubUpload !== null) {
+      this._unsubUpload();
+      this._unsubUpload = null;
+    }
   }
 
   /** 发送文本消息 */
@@ -308,7 +327,34 @@ export struct ChatPage {
     emKit.run(Ops.messageSend, sendIn).catch((): void => {});
   }
 
-  /** 触发带实时进度的附件下载（视频 / 文件共用） */
+  /** 查询单条消息的实时上传进度（兼容 messageId 与 localId 双键） */
+  private _getUploadProgress(msg: Message): number | undefined {
+    const key = getMessageKey(msg);
+    const byKey = this._uploadProgress[key];
+    if (byKey !== undefined) {
+      return byKey;
+    }
+    if (msg.localId.length > 0 && msg.localId !== key) {
+      return this._uploadProgress[msg.localId];
+    }
+    return undefined;
+  }
+
+  /** 查询单条消息的实时下载进度 */
+  private _getDownloadProgress(msg: Message): number | undefined {
+    return this._downloadProgress[getMessageKey(msg)];
+  }
+
+  /** 查询单条消息当前生效的传输进度（优先上传进度，其次下载进度） */
+  private _getActiveTransferProgress(msg: Message): number | undefined {
+    const up = this._getUploadProgress(msg);
+    if (up !== undefined) {
+      return up;
+    }
+    return this._getDownloadProgress(msg);
+  }
+
+  /** 触发带实时进度的附件下载（图片 / 视频 / 文件 / 语音共用） */
   private _startAttachmentDownload(msg: Message): void {
     const key = getMessageKey(msg);
     if (this._downloadProgress[key] !== undefined || msg.messageId.length === 0) {
@@ -349,13 +395,13 @@ export struct ChatPage {
     }
     this._stopVoicePlayback();
 
-    // 若为接收方且本地附件尚未下载，顺带静默拉取附件
+    // 若为接收方且本地附件尚未下载，触发带实时进度的下载
     if (
       msg.direction === MessageDirection.Receive &&
       !hasValidLocalFile(msg.attachment?.localPath) &&
       msg.messageId.length > 0
     ) {
-      emKitSdk.downloadAttachmentWithProgress(msg.messageId).catch((): void => {});
+      this._startAttachmentDownload(msg);
     }
 
     this._playingVoiceId = key;
@@ -578,7 +624,7 @@ export struct ChatPage {
 
   // ── 富媒体气泡 @Builder ───────────────────────────────────────────────────
 
-  /** 纯净圆角图片气泡（无多余绿/白气泡外框） */
+  /** 纯净圆角图片气泡（无多余绿/白气泡外框，支持实时上传与下载双进度遮罩） */
   @Builder
   private _imageBubble(msg: Message) {
     Stack({ alignContent: Alignment.Center }) {
@@ -592,6 +638,35 @@ export struct ChatPage {
           .fontSize(13)
           .fontColor(EmColors.muted)
       }
+
+      // 上传或下载进行中时，叠加半透明遮罩与实时百分比进度
+      if (this._getActiveTransferProgress(msg) !== undefined) {
+        Column({ space: 6 }) {
+          Progress({
+            value: this._getActiveTransferProgress(msg) ?? 0,
+            total: 100,
+            type: ProgressType.Ring,
+          })
+            .width(36)
+            .height(36)
+            .color('#FFFFFF')
+            .backgroundColor('#47FFFFFF')
+            .style({ strokeWidth: 2.6 })
+
+          Text(
+            (this._getUploadProgress(msg) !== undefined ? '上传中 ' : '下载中 ') +
+              String(this._getActiveTransferProgress(msg) ?? 0) + '%'
+          )
+            .fontSize(11.5)
+            .fontWeight(FontWeight.Medium)
+            .fontColor('#FFFFFF')
+        }
+        .width('100%')
+        .height('100%')
+        .justifyContent(FlexAlign.Center)
+        .alignItems(HorizontalAlign.Center)
+        .backgroundColor('#73000000')
+      }
     }
     .width(calcImageDisplaySize(msg.attachment).width)
     .height(calcImageDisplaySize(msg.attachment).height)
@@ -603,7 +678,7 @@ export struct ChatPage {
     })
   }
 
-  /** 微信风视频三态气泡（封面 + 底部渐变 + M:SS 时长 + 播放/下载/环形进度条三态） */
+  /** 微信风视频三态气泡（封面 + 底部渐变 + M:SS 时长 + 播放/下载/上传与下载环形进度条） */
   @Builder
   private _videoBubble(msg: Message) {
     Stack({ alignContent: Alignment.Center }) {
@@ -637,11 +712,11 @@ export struct ChatPage {
       .width('100%')
       .height('100%')
 
-      // 中央三态圆形控制浮层：下载中（环形进度 + 百分比） / 已就绪（播放） / 未下载（下载箭头）
-      if (this._downloadProgress[getMessageKey(msg)] !== undefined) {
+      // 中央三态圆形控制浮层：上传/下载中（环形进度 + 百分比） / 已就绪（播放） / 未下载（下载箭头）
+      if (this._getActiveTransferProgress(msg) !== undefined) {
         Stack({ alignContent: Alignment.Center }) {
           Progress({
-            value: this._downloadProgress[getMessageKey(msg)],
+            value: this._getActiveTransferProgress(msg) ?? 0,
             total: 100,
             type: ProgressType.Ring,
           })
@@ -651,7 +726,7 @@ export struct ChatPage {
             .backgroundColor('#47FFFFFF')
             .style({ strokeWidth: 2.8 })
 
-          Text(String(this._downloadProgress[getMessageKey(msg)]) + '%')
+          Text(String(this._getActiveTransferProgress(msg) ?? 0) + '%')
             .fontSize(11)
             .fontWeight(FontWeight.Medium)
             .fontColor('#FFFFFF')
@@ -691,7 +766,7 @@ export struct ChatPage {
     })
   }
 
-  /** 微信风文件卡片（纯白圆角卡片 + 2 行文件名 + 大小/下载状态进度 + 后缀着色图标） */
+  /** 微信风文件卡片（纯白圆角卡片 + 2 行文件名 + 收发方区分上传/下载文案与进度条 + 后缀着色图标） */
   @Builder
   private _fileBubble(msg: Message) {
     Row({ space: 10 }) {
@@ -704,29 +779,49 @@ export struct ChatPage {
           .textOverflow({ overflow: TextOverflow.Ellipsis })
           .width('100%')
 
-        if (this._downloadProgress[getMessageKey(msg)] !== undefined) {
-          Text('下载中 ' + String(this._downloadProgress[getMessageKey(msg)]) + '%')
-            .fontSize(11.5)
-            .fontColor(EmColors.brand)
-          Progress({
-            value: this._downloadProgress[getMessageKey(msg)],
-            total: 100,
-            type: ProgressType.Linear,
-          })
-            .width('100%')
-            .color(EmColors.brand)
-            .backgroundColor(EmColors.line)
-            .style({ strokeWidth: 3 })
+        // 发送方区分「上传中 xx% / 已上传」，接收方区分「点击下载 / 下载中 xx% / 已下载」
+        if (msg.direction === MessageDirection.Send) {
+          if (this._getUploadProgress(msg) !== undefined) {
+            Text(formatFileSize(msg.attachment?.sizeBytes) + ' · 上传中 ' + String(this._getUploadProgress(msg) ?? 0) + '%')
+              .fontSize(11.5)
+              .fontColor(EmColors.brand)
+            Progress({
+              value: this._getUploadProgress(msg) ?? 0,
+              total: 100,
+              type: ProgressType.Linear,
+            })
+              .width('100%')
+              .color(EmColors.brand)
+              .backgroundColor(EmColors.line)
+              .style({ strokeWidth: 3 })
+          } else {
+            Text(formatFileSize(msg.attachment?.sizeBytes) + ' · 已上传')
+              .fontSize(11.5)
+              .fontColor(EmColors.muted)
+          }
         } else {
-          Text(
-            msg.direction === MessageDirection.Send
-              ? formatFileSize(msg.attachment?.sizeBytes)
-              : (hasValidLocalFile(msg.attachment?.localPath)
+          if (this._getDownloadProgress(msg) !== undefined) {
+            Text(formatFileSize(msg.attachment?.sizeBytes) + ' · 下载中 ' + String(this._getDownloadProgress(msg) ?? 0) + '%')
+              .fontSize(11.5)
+              .fontColor(EmColors.brand)
+            Progress({
+              value: this._getDownloadProgress(msg) ?? 0,
+              total: 100,
+              type: ProgressType.Linear,
+            })
+              .width('100%')
+              .color(EmColors.brand)
+              .backgroundColor(EmColors.line)
+              .style({ strokeWidth: 3 })
+          } else {
+            Text(
+              hasValidLocalFile(msg.attachment?.localPath)
                 ? (formatFileSize(msg.attachment?.sizeBytes) + ' · 已下载')
-                : (formatFileSize(msg.attachment?.sizeBytes) + ' · 点击下载'))
-          )
-            .fontSize(11.5)
-            .fontColor(EmColors.muted)
+                : (formatFileSize(msg.attachment?.sizeBytes) + ' · 点击下载')
+            )
+              .fontSize(11.5)
+              .fontColor(EmColors.muted)
+          }
         }
       }
       .layoutWeight(1)
@@ -805,14 +900,27 @@ export struct ChatPage {
     .alignItems(VerticalAlign.Center)
   }
 
-  /** 微信风语音条（弹性宽度 + 三道声波逐级律动动画 + 秒数） */
+  /** 语音气泡显示文案（上传中 / 下载中 / 秒数） */
+  private _voiceBubbleLabel(msg: Message): string {
+    const up = this._getUploadProgress(msg);
+    if (up !== undefined) {
+      return '上传中 ' + String(up) + '%';
+    }
+    const down = this._getDownloadProgress(msg);
+    if (down !== undefined) {
+      return '下载中 ' + String(down) + '%';
+    }
+    return String(getVoiceSeconds(msg.attachment?.durationMs)) + '"';
+  }
+
+  /** 微信风语音条（弹性宽度 + 三道声波逐级律动动画 + 上传/下载双进度 + 秒数） */
   @Builder
   private _voiceBubble(msg: Message) {
     Row({ space: 8 }) {
       if (msg.direction === MessageDirection.Send) {
         Blank()
-        Text(String(getVoiceSeconds(msg.attachment?.durationMs)) + '"')
-          .fontSize(14)
+        Text(this._voiceBubbleLabel(msg))
+          .fontSize(this._getActiveTransferProgress(msg) !== undefined ? 12 : 14)
           .fontWeight(FontWeight.Medium)
           .fontColor(EmColors.surface)
         this._voiceWaveBars(
@@ -824,14 +932,18 @@ export struct ChatPage {
           false,
           this._playingVoiceId === getMessageKey(msg) ? this._voiceWaveStep : 3
         )
-        Text(String(getVoiceSeconds(msg.attachment?.durationMs)) + '"')
-          .fontSize(14)
+        Text(this._voiceBubbleLabel(msg))
+          .fontSize(this._getActiveTransferProgress(msg) !== undefined ? 12 : 14)
           .fontWeight(FontWeight.Medium)
           .fontColor(EmColors.ink)
         Blank()
       }
     }
-    .width(calcVoiceBubbleWidth(msg.attachment?.durationMs))
+    .width(
+      this._getActiveTransferProgress(msg) !== undefined
+        ? Math.max(132, calcVoiceBubbleWidth(msg.attachment?.durationMs))
+        : calcVoiceBubbleWidth(msg.attachment?.durationMs)
+    )
     .height(40)
     .padding({ left: 13, right: 13 })
     .borderRadius(
@@ -1139,16 +1251,17 @@ export struct ChatPage {
 
           Divider().color(EmColors.line)
 
-          // 底部输入栏：语音 | 输入框/按住说话 | 表情 | + 或 发送
+          // 底部输入栏：语音 | 多行输入框/按住说话 | 表情 | + 或 发送（统一按钮尺寸 + VerticalAlign.Bottom 底对齐）
           Row({ space: 8 }) {
-            // 左侧语音切换按钮
-            Button(this._voiceMode ? '键' : '语')
-              .width(36)
-              .height(36)
-              .fontSize(14)
+            // 左侧语音切换按钮（与表情、加号统一 36×36 尺寸与 18vp 图标字号）
+            Button(this._voiceMode ? '⌨' : '🎙')
+              .width(COMPOSER_ICON_BTN_SIZE)
+              .height(COMPOSER_ICON_BTN_SIZE)
+              .fontSize(COMPOSER_ICON_FONT_SIZE)
+              .fontWeight(FontWeight.Medium)
               .fontColor(this._voiceMode ? EmColors.brand : EmColors.ink)
               .backgroundColor(this._voiceMode ? EmColors.brandSoft : EmColors.bg)
-              .borderRadius(18)
+              .borderRadius(COMPOSER_ICON_BTN_SIZE / 2)
               .padding(0)
               .onClick(() => {
                 this._voiceMode = !this._voiceMode;
@@ -1174,15 +1287,18 @@ export struct ChatPage {
                   emKit.runFlow(FlowNames.messageSendVoiceFlow, voiceData).catch((): void => {});
                 })
             } else {
-              // 文本输入框
-              TextInput({ placeholder: '输入消息…', text: this._inputText })
+              // 多行文本输入框（自动增高至约 4 行，超出内部滚动，所有按钮稳稳底对齐）
+              TextArea({ placeholder: '输入消息…', text: this._inputText })
                 .layoutWeight(1)
-                .height(38)
+                .constraintSize({ minHeight: 38, maxHeight: 112 })
                 .fontSize(15)
+                .lineHeight(21)
                 .fontColor(EmColors.ink)
                 .placeholderColor(EmColors.muted)
                 .backgroundColor(EmColors.bg)
                 .borderRadius(10)
+                .padding({ left: 12, right: 12, top: 8, bottom: 8 })
+                .enterKeyType(EnterKeyType.Send)
                 .onChange((v: string) => {
                   this._inputText = v;
                 })
@@ -1190,19 +1306,20 @@ export struct ChatPage {
                   this._showEmojiPanel = false;
                   this._showPlusPanel = false;
                 })
-                .onSubmit(() => {
+                .onSubmit((_enterKey: EnterKeyType) => {
                   this._sendText();
                 })
             }
 
-            // 表情切换按钮
+            // 表情切换按钮（与语音、加号统一 36×36 尺寸与 18vp 图标字号）
             Button('☺')
-              .width(36)
-              .height(36)
-              .fontSize(18)
+              .width(COMPOSER_ICON_BTN_SIZE)
+              .height(COMPOSER_ICON_BTN_SIZE)
+              .fontSize(COMPOSER_ICON_FONT_SIZE)
+              .fontWeight(FontWeight.Medium)
               .fontColor(this._showEmojiPanel ? EmColors.brand : EmColors.ink)
               .backgroundColor(this._showEmojiPanel ? EmColors.brandSoft : EmColors.bg)
-              .borderRadius(18)
+              .borderRadius(COMPOSER_ICON_BTN_SIZE / 2)
               .padding(0)
               .onClick(() => {
                 this._voiceMode = false;
@@ -1213,24 +1330,25 @@ export struct ChatPage {
             // 动态右侧按钮：有输入内容显示翡翠绿「发送」，无内容显示「+」
             if (this._inputText.trim().length > 0) {
               Button('发送')
-                .height(36)
+                .height(COMPOSER_ICON_BTN_SIZE)
                 .fontSize(14)
                 .fontWeight(FontWeight.Medium)
                 .fontColor(EmColors.surface)
                 .backgroundColor(EmColors.brand)
-                .borderRadius(18)
+                .borderRadius(COMPOSER_ICON_BTN_SIZE / 2)
                 .padding({ left: 14, right: 14 })
                 .onClick(() => {
                   this._sendText();
                 })
             } else {
               Button('+')
-                .width(36)
-                .height(36)
-                .fontSize(20)
+                .width(COMPOSER_ICON_BTN_SIZE)
+                .height(COMPOSER_ICON_BTN_SIZE)
+                .fontSize(COMPOSER_ICON_FONT_SIZE)
+                .fontWeight(FontWeight.Medium)
                 .fontColor(this._showPlusPanel ? EmColors.surface : EmColors.ink)
                 .backgroundColor(this._showPlusPanel ? EmColors.brand : EmColors.bg)
-                .borderRadius(18)
+                .borderRadius(COMPOSER_ICON_BTN_SIZE / 2)
                 .padding(0)
                 .onClick(() => {
                   this._voiceMode = false;
@@ -1240,6 +1358,7 @@ export struct ChatPage {
             }
           }
           .width('100%')
+          .alignItems(VerticalAlign.Bottom)
           .padding({ left: 10, right: 10, top: 8, bottom: 8 })
           .backgroundColor(EmColors.surface)
 
