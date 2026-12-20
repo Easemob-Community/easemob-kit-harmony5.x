@@ -30,6 +30,7 @@ import {
   GroupMember as SdkGroupMember,
   PushRemindType,
   RecallMessageInfo,
+  UserInfo as SdkUserInfo,
 } from '@easemob/chatsdk';
 import { EmKit, emKit } from './EmKit';
 import { KitConfig } from './KitConfig';
@@ -1079,6 +1080,7 @@ export class EmKitSdk {
       }
       const ids = await ctm.allContacts();
       let items: User[] = [];
+      // 优先使用宿主注入的 userInfoProvider 批量拉取联系人资料
       if (self._config?.userInfoProvider !== undefined && ids.length > 0) {
         try {
           items = await self._config.userInfoProvider(ids);
@@ -1086,12 +1088,45 @@ export class EmKitSdk {
           items = [];
         }
       }
-      if (items.length === 0) {
+      // 宿主未提供 userInfoProvider 时，回退通过环信 SDK UserInfoManager 批量拉取昵称与头像
+      if (items.length === 0 && ids.length > 0) {
+        const sdkInfoMap: Map<string, SdkUserInfo> = new Map<string, SdkUserInfo>();
+        const uim = client !== null ? client.userInfoManager() : undefined;
+        if (uim !== undefined) {
+          // 环信 fetchUserInfoById 单次最多 100 个 userId，按批次安全拉取
+          const batchSize = 100;
+          for (let offset = 0; offset < ids.length; offset += batchSize) {
+            const batch = ids.slice(offset, offset + batchSize);
+            try {
+              const fetched = await uim.fetchUserInfoById(batch);
+              fetched.forEach((info: SdkUserInfo, uid: string): void => {
+                sdkInfoMap.set(uid, info);
+              });
+            } catch (_e) {
+              // 忽略单批用户属性拉取失败，继续回退本地缓存或 userId
+            }
+          }
+        }
+        // 将环信用户属性与本地数据层缓存合并为联系人列表
         for (let i = 0; i < ids.length; i++) {
-          const cached = self._dataLayer.getUser(ids[i]);
-          items.push(cached !== undefined ? cached : { userId: ids[i] });
+          const uid = ids[i];
+          const cached = self._dataLayer.getUser(uid);
+          const remote = sdkInfoMap.get(uid);
+          const nickname = (remote !== undefined && remote.nickname !== undefined && remote.nickname.length > 0)
+            ? remote.nickname
+            : (cached !== undefined ? cached.nickname : undefined);
+          const avatarUrl = (remote !== undefined && remote.avatarUrl !== undefined && remote.avatarUrl.length > 0)
+            ? remote.avatarUrl
+            : (cached !== undefined ? cached.avatarUrl : undefined);
+          items.push({
+            userId: uid,
+            nickname: nickname,
+            avatarUrl: avatarUrl,
+          });
         }
       }
+      // 同步写入用户表与联系人表，确保通讯录与会话页都能复用最新昵称与头像
+      self._dataLayer.upsertUsers(items);
       self._dataLayer.setContacts(items);
       const out: ContactLoadListOutput = { items: items };
       return out;

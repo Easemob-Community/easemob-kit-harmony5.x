@@ -1,5 +1,17 @@
 # 变更日志 (CHANGELOG)
 
+## [0.3.5] - 2026-12-20
+
+- **修改人**：鸿蒙端截图核验工程师（Antigravity）
+- **修改时间**：2026-12-20
+- **修改版本**：`0.3.5`
+- **版本说明**：修复 `Ops.contactLoadList` 在宿主未注入 `userInfoProvider` 时未拉取环信用户昵称与头像的问题，确保通讯录默认展示真实昵称并正确按中文拼音首字母 A–Z 分组。
+- **变更内容**：
+  - **联系人资料回退拉取（`EmKitSdk.ets`）**：
+    - `Ops.contactLoadList` 在宿主未提供 `userInfoProvider` 或返回空时，自动通过 `@easemob/chatsdk` 的 `client.userInfoManager().fetchUserInfoById` 按每批 100 个分批拉取好友 `nickname` 与 `avatarUrl`；
+    - 与本地 `DataLayer` 缓存合并后同步调用 `upsertUsers` 与 `setContacts`，确保通讯录页与会话列表共用最新昵称与头像。
+  - **构建与真机验证**：`harmony-demo` `hvigorw assembleHap` 编译零报错，鸿蒙模拟器真机实测 `emkit_harmony_a` 通讯录成功加载中文昵称（阿花、测试甲、陈小明、杜杰等）并正确呈现 A–Z 分组头与右侧 `AlphabetIndexer`。
+
 ## [0.3.4] - 2026-12-20
 
 - **修改人**：鸿蒙端通讯录索引升级工程师（Antigravity）
