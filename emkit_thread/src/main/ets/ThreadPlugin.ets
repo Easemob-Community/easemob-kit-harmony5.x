@@ -66,13 +66,13 @@ function threadEntryBottomBuilder(ctx: MessageSlotContext) {
         .fontColor(EmColors.brand)
         .maxLines(1)
         .textOverflow({ overflow: TextOverflow.Ellipsis })
-        .layoutWeight(1)
+        // 使用 flexShrink(1) 配合自适应宽度，避免在父 Column maxWidth:'72%' 下撑破气泡宽度
+        .flexShrink(1)
 
       Text(String(ctx.message.threadInfo.messageCount) + ' 条回复 ›')
         .fontSize(11.5)
         .fontColor(EmColors.muted)
     }
-    .width('100%')
     .padding({ left: 10, right: 10, top: 6, bottom: 6 })
     .backgroundColor(EmColors.surface)
     .borderRadius(10)
@@ -94,7 +94,7 @@ function threadEntryBottomBuilder(ctx: MessageSlotContext) {
 export function createThreadPlugin(): EmKitPlugin {
   const plugin: EmKitPlugin = {
     id: 'plugin.thread',
-    version: '0.4.0',
+    version: '0.4.1',
     requiresKitVersion: '0.4.0',
     install: (api: EmKitPluginApi): void => {
       // 1. 动态注册两个话题页面构建器（宿主 EmKitPageBuilder 自动分发，无需反向依赖）

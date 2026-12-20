@@ -19,6 +19,7 @@ import {
   EventNames,
   MessageLongPressActions,
   Message,
+  MessageDirection,
   ReactionItem,
   MessageReactionAddInput,
   MessageReactionRemoveInput,
@@ -111,7 +112,11 @@ function quickReactionBarBuilder(ctx: MessageSlotContext) {
 @Builder
 function reactionPillsBottomBuilder(ctx: MessageSlotContext) {
   if (ctx.message.reactions !== undefined && ctx.message.reactions.length > 0) {
-    Flex({ wrap: FlexWrap.Wrap }) {
+    // 去掉 .width('100%') 并按收发方向对齐，避免在父 Column maxWidth:'72%' 下撑破气泡横向溢出
+    Flex({
+      wrap: FlexWrap.Wrap,
+      justifyContent: ctx.message.direction === MessageDirection.Send ? FlexAlign.End : FlexAlign.Start,
+    }) {
       ForEach(ctx.message.reactions, (item: ReactionItem) => {
         Row({ space: 4 }) {
           Text(item.reaction)
@@ -163,7 +168,6 @@ function reactionPillsBottomBuilder(ctx: MessageSlotContext) {
           }
         })
     }
-    .width('100%')
   }
 }
 
@@ -177,7 +181,7 @@ export function createReactionPlugin(options?: ReactionPluginOptions): EmKitPlug
 
   const plugin: EmKitPlugin = {
     id: 'plugin.reaction',
-    version: '0.4.0',
+    version: '0.4.1',
     requiresKitVersion: '0.4.0',
     install: (api: EmKitPluginApi): void => {
       // 1. 注册长按菜单顶部快捷表情栏

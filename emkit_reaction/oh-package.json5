@@ -1,7 +1,7 @@
 {
   "modelVersion": "6.0.0",
   "name": "@emkit/harmony-reaction",
-  "version": "0.4.0",
+  "version": "0.4.1",
   "description": "环信 UIKit 5.x 鸿蒙端表情回应独立插件（@emkit/harmony-reaction）",
   "main": "src/main/ets/Index.ets",
   "author": "",

@@ -2,8 +2,8 @@
   "app": {
     "bundleName": "io.emkit.harmony.demo",
     "vendor": "easemob",
-    "versionCode": 6,
-    "versionName": "0.3.3",
+    "versionCode": 8,
+    "versionName": "0.4.1",
     "icon": "$media:app_icon",
     "label": "$string:app_name"
   }

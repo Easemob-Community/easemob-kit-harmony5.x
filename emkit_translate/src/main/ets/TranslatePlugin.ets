@@ -44,12 +44,12 @@ export interface TranslatePluginOptions {
 function translationCardBottomBuilder(ctx: MessageSlotContext) {
   if (ctx.message.translation !== undefined && ctx.message.translation.translatedText.length > 0) {
     Column({ space: 4 }) {
-      Row() {
+      // 使用自适应宽度与固定间距，避免 Blank()/width('100%') 在父 Column maxWidth:'72%' 下撑破气泡宽度
+      Row({ space: 12 }) {
         Text('译文 · ' + ctx.message.translation.languageCode)
           .fontSize(11)
           .fontWeight(FontWeight.Medium)
           .fontColor(EmColors.brand)
-        Blank()
         Text('收起')
           .fontSize(11)
           .fontColor(EmColors.muted)
@@ -58,15 +58,13 @@ function translationCardBottomBuilder(ctx: MessageSlotContext) {
             emKitSdk.dataLayer.clearMessageTranslation(ctx.message.messageId);
           })
       }
-      .width('100%')
 
       Text(ctx.message.translation.translatedText)
         .fontSize(13.5)
         .lineHeight(19)
         .fontColor(EmColors.ink)
-        .width('100%')
     }
-    .width('100%')
+    .alignItems(HorizontalAlign.Start)
     .padding({ left: 10, right: 10, top: 7, bottom: 8 })
     .backgroundColor(EmColors.surface)
     .borderRadius(10)
@@ -84,7 +82,7 @@ export function createTranslatePlugin(options?: TranslatePluginOptions): EmKitPl
 
   const plugin: EmKitPlugin = {
     id: 'plugin.translate',
-    version: '0.4.0',
+    version: '0.4.1',
     requiresKitVersion: '0.4.0',
     install: (api: EmKitPluginApi): void => {
       // 支持自定义接管或「优先 SDK、未开通时回退 fallbackProvider」

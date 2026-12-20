@@ -1,5 +1,22 @@
 # 变更日志 (CHANGELOG)
 
+## [0.4.1] - 2026-12-20
+
+- **修改人**：鸿蒙端二期验收与修复工程师（Antigravity）
+- **修改时间**：2026-12-20
+- **修改版本**：`0.4.1`
+- **版本说明**：修复二期气泡上下插槽在 `ChatPage` `Column.constraintSize({ maxWidth: '72%' })` 下的横向溢出问题，并在真实鸿蒙模拟器（`127.0.0.1:5555`）+ 真实环信 5.2.0 服务端完成二期 8 项能力全量联网 E2E 验收与实拍截图更新。
+- **变更内容**：
+  - **二期气泡插槽零溢出修复**：
+    - `emkit/src/main/ets/plugins/Phase2BuiltinPlugins.ets`：`quoteBubbleTopBuilder` 去掉根容器 `.width('100%')`，文本由 `.layoutWeight(1)` 改为 `.flexShrink(1)`，使气泡顶部引用块严格贴合气泡最大宽度并优雅省略号截断，零横向溢出；
+    - `emkit_translate/src/main/ets/TranslatePlugin.ets`：`translationCardBottomBuilder` 去掉根容器、标题行与译文 `Text` 上的 `.width('100%')` 及 `Blank()`，改为自适应宽度与固定间距 `Row({ space: 12 })`，使译文卡片严格贴合气泡最大宽度，零横向溢出；
+    - `emkit_thread/src/main/ets/ThreadPlugin.ets`：`threadEntryBottomBuilder` 去掉根容器 `.width('100%')`，话题名由 `.layoutWeight(1)` 改为 `.flexShrink(1)`，避免群话题入口条横向溢出；
+    - `emkit_reaction/src/main/ets/ReactionPlugin.ets`：`reactionPillsBottomBuilder` 去掉 `Flex` 上的 `.width('100%')` 并按 `MessageDirection` 设置右/左对齐，修复己方发出气泡下表情回应胶囊向左溢出的问题。
+  - **真机/模拟器联网 E2E 全量验收与截图更新**：
+    - 在真实鸿蒙模拟器 `127.0.0.1:5555`（反向端口转发 `tcp:3000` 对接 `server-demo`）使用真实账号 `emkit_harmony_a` 登录真实环信 5.2.0 服务端，逐项通过二期全部 8 项能力验收（引用回复、消息编辑含服务端未开通优雅提示、消息置顶/横幅/置顶列表/取消置顶、多选合并转发与 `CombineDetailPage`、消息举报优雅反馈、表情回应添加/取消、消息翻译与收起、群话题降级与列表页）；
+    - 重拍并核验 `docs/images/10_phase2_chat.png` 与 `docs/images/11_phase2_multiselect.png`，确认引用块、译文卡片与表情回应胶囊均零横向溢出；
+    - 统一迭代 `emkit`、`emkit_reaction`、`emkit_thread`、`emkit_translate`、`demo` 版本号至 `0.4.1`。
+
 ## [0.4.0] - 2026-12-20
 
 - **修改人**：鸿蒙端二期全量实现工程师（Antigravity）
