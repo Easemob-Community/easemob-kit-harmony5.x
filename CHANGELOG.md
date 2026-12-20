@@ -1,5 +1,17 @@
 # 变更日志 (CHANGELOG)
 
+## [0.3.2] - 2026-12-20
+
+- **修改人**：鸿蒙端富媒体气泡同步工程师（Antigravity）
+- **版本说明**：参照 iOS 端 `v0.2.2` 标准，全面升级聊天页富媒体气泡、居中时间分组条、带进度附件下载与自定义气泡渲染扩展点（ArkTS 严格类型，无 `any`）。
+- **变更内容**：
+  - **居中时间分组条（`EmTheme.ets`、`ChatPage.ets`）**：新增 `emFormatMessageTime`（`HH:mm` / `昨天 HH:mm` / `星期X HH:mm` / `M月d日 HH:mm`），相邻消息间隔 > 5 分钟居中展示，无气泡下重复时间戳。
+  - **微信风视频三态气泡（`ChatPage.ets`、`EmKitSdk.ets`）**：圆角封面图 + 底部渐变暗角 + 右下角 `M:SS` 时长；发送方/已下载展示中央播放按钮（点击弹窗播放视频），接收方未下载展示中央下载按钮，点击触发 `emKitSdk.downloadAttachmentWithProgress` 实时展示环形进度条与百分比，下载完成后自动回写 `DataLayer` 切换为播放按钮；视频消息同步支持 `thumbnailLocalPath` 兜底。
+  - **微信风文件卡片（`ChatPage.ets`）**：纯白圆角卡片，左侧 2 行文件名 + 格式化大小（`B/KB/M`）+ 下载状态/线性进度条，右侧按后缀着色的文档图标（PDF/DOC/XLS/PPT/ZIP/TXT 等），接收方未下载点击触发带进度下载。
+  - **纯净圆角图片气泡（`ChatPage.ets`）**：移除多余绿/白对话气泡外框，按原图宽高比干净圆角展示，支持点击全屏大图预览。
+  - **微信风语音条与声波律动动画（`ChatPage.ets`）**：弹性宽度 + 三道声波指示（点击播放触发 `setInterval` 1→2→3 逐级律动动画，播完或再点停止，页面销毁自动清理定时器）+ 秒数 `3"`。
+  - **自定义气泡渲染器扩展点（`EmKit.ets`、`ChatPage.ets`）**：新增 `registerMessageBubbleRenderer` / `getMessageBubbleRenderer` 支持宿主通过 `wrapBuilder` 注入自定义 ArkUI 气泡组件；内置位置地图卡片默认支持 `ext['thumbnailUrl']` 地图渲染与 `Ops.locationView` 联动。
+
 ## [0.3.1] - 2026-12-20
 
 - **修改人**：鸿蒙端全量交互测试工程师（Antigravity）

@@ -102,3 +102,39 @@ export function emFormatTime(timestamp: number): string {
   }
   return padTwo(target.getMonth() + 1) + '/' + padTwo(target.getDate());
 }
+
+/** 星期中文名称表（0 为星期日） */
+const WEEKDAY_NAMES: string[] = ['星期日', '星期一', '星期二', '星期三', '星期四', '星期五', '星期六'];
+
+/**
+ * 格式化聊天页居中时间分组条文案（对齐微信与 iOS v0.2.1 标准）：
+ * - 当天：`HH:mm`
+ * - 昨天：`昨天 HH:mm`
+ * - 最近 7 天内：`星期X HH:mm`
+ * - 更早：`M月d日 HH:mm`
+ */
+export function emFormatMessageTime(timestamp: number): string {
+  if (timestamp <= 0) {
+    return '';
+  }
+  const target = new Date(timestamp);
+  const now = new Date();
+  const hhmm = padTwo(target.getHours()) + ':' + padTwo(target.getMinutes());
+
+  // 归零到各自当天的 00:00:00 计算自然日差
+  const targetDay = new Date(target.getFullYear(), target.getMonth(), target.getDate()).getTime();
+  const todayDay = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+  const dayDiff = Math.floor((todayDay - targetDay) / (24 * 60 * 60 * 1000));
+
+  if (dayDiff === 0) {
+    return hhmm;
+  }
+  if (dayDiff === 1) {
+    return '昨天 ' + hhmm;
+  }
+  if (dayDiff > 1 && dayDiff < 7) {
+    const weekday = WEEKDAY_NAMES[target.getDay()];
+    return weekday + ' ' + hhmm;
+  }
+  return String(target.getMonth() + 1) + '月' + String(target.getDate()) + '日 ' + hhmm;
+}

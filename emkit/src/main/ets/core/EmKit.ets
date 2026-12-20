@@ -171,7 +171,7 @@ class PluginApiProxy implements EmKitPluginApi {
  */
 export class EmKit {
   /** 当前 Kit 版本号（SemVer） */
-  static readonly VERSION: string = '0.2.0';
+  static readonly VERSION: string = '0.3.2';
 
   private _impls: Map<string, ErasedOpFn> = new Map();
   private _overrides: Map<string, ErasedOpFn> = new Map();
@@ -189,6 +189,7 @@ export class EmKit {
   private _ownership: Map<string, OwnerRecord> = new Map();
   private _registeredPages: Set<string> = new Set();
   private _messageRenderers: Map<string, MessageSummaryRenderer> = new Map();
+  private _messageBubbleRenderers: Map<string, WrappedBuilder<[Message]>> = new Map();
   private _beforeSendMiddlewares: BeforeSendMiddleware[] = [];
   private _afterReceiveMiddlewares: AfterReceiveMiddleware[] = [];
   private _actionLists: Map<string, EmAction[]> = new Map();
@@ -218,6 +219,7 @@ export class EmKit {
     this._ownership.clear();
     this._registeredPages.clear();
     this._messageRenderers.clear();
+    this._messageBubbleRenderers.clear();
     this._beforeSendMiddlewares = [];
     this._afterReceiveMiddlewares = [];
     this._actionLists.clear();
@@ -454,6 +456,16 @@ export class EmKit {
   /** 全局注册消息类型的摘要/自定义渲染器 */
   registerMessageRenderer(messageType: string, renderer: MessageSummaryRenderer): void {
     this._messageRenderers.set(messageType, renderer);
+  }
+
+  /** 全局注册消息类型的自定义 ArkUI 气泡渲染器（通过 wrapBuilder 注入） */
+  registerMessageBubbleRenderer(messageType: string, builder: WrappedBuilder<[Message]>): void {
+    this._messageBubbleRenderers.set(messageType, builder);
+  }
+
+  /** 获取已注册的自定义消息气泡渲染器 */
+  getMessageBubbleRenderer(messageType: string): WrappedBuilder<[Message]> | undefined {
+    return this._messageBubbleRenderers.get(messageType);
   }
 
   /** 获取消息摘要文本（优先走全局注册的渲染器） */

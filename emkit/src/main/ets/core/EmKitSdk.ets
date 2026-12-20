@@ -208,10 +208,12 @@ function sdkMsgToKit(msg: ChatMessage, convType: ConversationType): Message {
   } else if (contentType === ContentType.VIDEO && bodyRaw !== null) {
     msgType = MessageType.Video;
     const vdb = bodyRaw as VideoMessageBody;
+    const remoteThumb = vdb.getThumbnailRemoteUrl();
+    const localThumb = vdb.getThumbnailLocalPath();
     attachment = {
       remoteUrl: vdb.getRemoteUrl(),
       localPath: vdb.getLocalPath(),
-      thumbnailUrl: vdb.getThumbnailRemoteUrl(),
+      thumbnailUrl: remoteThumb.length > 0 ? remoteThumb : localThumb,
       fileName: vdb.getFileName(),
       sizeBytes: vdb.getFileLength(),
       width: vdb.getThumbnailWidth(),
@@ -973,21 +975,7 @@ export class EmKitSdk {
     kit.register(
       Ops.messageDownloadAttachment,
       async (input: MessageDownloadAttachmentInput): Promise<MessageDownloadAttachmentOutput> => {
-        const client = self._client;
-        const cm = client !== null ? client.chatManager() : undefined;
-        if (cm === undefined) {
-          throw new Error('emkit: chatManager not available');
-        }
-        const sdkMsg = cm.getMessage(input.messageId);
-        if (sdkMsg === undefined) {
-          throw new Error('emkit: message not found: ' + input.messageId);
-        }
-        await cm.downloadAttachment(sdkMsg);
-        const body = sdkMsg.getBody();
-        let localPath = '';
-        if (body !== null && body instanceof FileMessageBody) {
-          localPath = body.getLocalPath();
-        }
+        const localPath = await self.downloadAttachmentWithProgress(input.messageId);
         const out: MessageDownloadAttachmentOutput = { localPath: localPath };
         return out;
       }
@@ -1330,6 +1318,43 @@ export class EmKitSdk {
   /** 登出（走 auth.logout Op，清空数据层但不清空宿主监听） */
   async logout(): Promise<void> {
     await this._kit.run(Ops.authLogout, undefined);
+  }
+
+  /**
+   * 下载消息附件（支持 0–100 实时进度回调，下载完成后自动回写 DataLayer 刷新气泡状态）
+   */
+  async downloadAttachmentWithProgress(
+    messageId: string,
+    onProgress?: (progress: number) => void
+  ): Promise<string> {
+    const client = this._client;
+    const cm = client !== null ? client.chatManager() : undefined;
+    if (cm === undefined) {
+      throw new Error('emkit: chatManager not available');
+    }
+    const sdkMsg = cm.getMessage(messageId);
+    if (sdkMsg === undefined) {
+      throw new Error('emkit: message not found: ' + messageId);
+    }
+    await cm.downloadAttachment(sdkMsg, (progress: number): void => {
+      if (onProgress !== undefined) {
+        const clamped = Math.max(0, Math.min(100, Math.round(progress)));
+        onProgress(clamped);
+      }
+    });
+    // 下载完成后同步刷新内存消息窗口，驱动视频/文件气泡自动切换为已下载播放态
+    const convType = sdkMsg.getChatType() === ChatType.GroupChat
+      ? ConversationType.Group
+      : ConversationType.Single;
+    const updated = sdkMsgToKit(sdkMsg, convType);
+    this._dataLayer.upsertMessage(convType, updated);
+
+    const body = sdkMsg.getBody();
+    let localPath = '';
+    if (body !== null && body instanceof FileMessageBody) {
+      localPath = body.getLocalPath();
+    }
+    return localPath;
   }
 
   private _removeSdkListeners(): void {

@@ -1,11 +1,14 @@
-// 聊天页（单聊、群聊通用，对齐设计稿翡翠绿主题）：
-// - 键盘避让（搭配 EntryAbility KeyboardAvoidMode.RESIZE + 列表自动滚到底部）
-// - 左右圆角彩色头像 + 翡翠绿/白底微直角气泡
-// - 长按弹消息菜单：复制（写入系统剪贴板）、撤回（仅自己发送）、删除（二次确认）、翻译占位（发出 feature.unavailable）
-// - 底部输入栏：语音切换按钮 + 圆角输入框 + 表情面板 + 动态「+」或翡翠绿「发送」按钮
-// - 保留全部 6 个 @BuilderParam 扩展插槽
+// 聊天页（单聊、群聊通用，对齐设计稿翡翠绿主题与 iOS v0.2.2 富媒体气泡标准）：
+// - 居中时间分组条（相邻消息间隔 > 5 分钟，显示 HH:mm / 昨天 HH:mm / 星期X HH:mm / M月d日 HH:mm）
+// - 微信风视频三态气泡（封面 + 底部渐变 + M:SS 时长 + 播放/下载/环形进度条三态）
+// - 微信风文件卡片（纯白圆角卡片 + 2 行文件名 + 大小/下载进度 + 后缀着色文档图标）
+// - 纯净圆角图片气泡（无绿/白外框，支持点击大图预览）
+// - 微信风语音条（弹性宽度 + 三道声波 1→2→3 逐级律动动画 + 秒数）
+// - 位置地图卡片（优先走宿主自定义气泡渲染器，内置支持 ext.thumbnailUrl 动态地图渲染）
+// - 保留全部 6 个 @BuilderParam 扩展插槽与长按操作菜单
 
 import pasteboard from '@ohos.pasteboard';
+import { fileIo as fs } from '@kit.CoreFileKit';
 import { emKit } from '../core/EmKit';
 import { emKitSdk } from '../core/EmKitSdk';
 import {
@@ -19,6 +22,7 @@ import {
   MessageType,
   MessageStatus,
   MessageDirection,
+  Attachment,
   ChatInfoTapPayload,
   MessageLongPressPayload,
   MessageLoadHistoryInput,
@@ -28,12 +32,13 @@ import {
   MessageRecallInput,
   MessageDeleteInput,
   MessageResendInput,
+  LocationViewInput,
   FeatureUnavailablePayload,
   FeedbackPayload,
 } from '../catalog/Catalog';
 import { ChatPageParam } from './PageParams';
 import { ComposerPlusPanel } from './ComposerPlusPanel';
-import { EmColors, emAvatarColor, emAvatarInitial, emFormatTime } from '../theme/EmTheme';
+import { EmColors, emAvatarColor, emAvatarInitial, emFormatMessageTime } from '../theme/EmTheme';
 
 @Builder
 function emptySlotBuilder() {}
@@ -48,8 +53,151 @@ const QUICK_EMOJIS: string[] = [
   '❤️', '🔥', '✅', '👌', '🤝', '💪', '🌟', '☕',
 ];
 
+/** 图片显示尺寸结构 */
+interface ImageDisplaySize {
+  width: number;
+  height: number;
+}
+
+/** 文件后缀图标配色与标签 */
+interface FileBadgeStyle {
+  bgColor: string;
+  tag: string;
+}
+
+/** 获取消息稳定唯一键（用于进度表、语音播放态与列表键） */
+function getMessageKey(msg: Message): string {
+  return msg.messageId.length > 0 ? msg.messageId : msg.localId;
+}
+
+/** 判断本地沙箱文件路径是否存在 */
+function hasValidLocalFile(path: string | undefined): boolean {
+  if (path === undefined || path.length === 0) {
+    return false;
+  }
+  try {
+    return fs.accessSync(path);
+  } catch (_e) {
+    return false;
+  }
+}
+
+/** 将本地路径或远端 URL 规范化为 ArkUI Image / Video 可加载的 URI */
+function resolveMediaUri(raw: string | undefined): string {
+  if (raw === undefined || raw.length === 0) {
+    return '';
+  }
+  if (raw.startsWith('http://') || raw.startsWith('https://') || raw.startsWith('file://')) {
+    return raw;
+  }
+  if (raw.startsWith('/')) {
+    return 'file://' + raw;
+  }
+  return raw;
+}
+
+/** 格式化视频时长为 M:SS（如 0:05、1:23） */
+function formatVideoDuration(durationMs: number | undefined): string {
+  const totalSec = Math.max(1, Math.round((durationMs !== undefined ? durationMs : 1000) / 1000));
+  const mins = Math.floor(totalSec / 60);
+  const secs = totalSec % 60;
+  const secStr = secs < 10 ? ('0' + String(secs)) : String(secs);
+  return String(mins) + ':' + secStr;
+}
+
+/** 格式化语音秒数（至少 1 秒） */
+function getVoiceSeconds(durationMs: number | undefined): number {
+  return Math.max(1, Math.round((durationMs !== undefined ? durationMs : 1000) / 1000));
+}
+
+/** 根据语音秒数计算微信风弹性气泡宽度（84vp ~ 210vp） */
+function calcVoiceBubbleWidth(durationMs: number | undefined): number {
+  const sec = getVoiceSeconds(durationMs);
+  return Math.min(210, Math.max(84, 72 + sec * 6));
+}
+
+/** 格式化文件字节数（B / KB / M） */
+function formatFileSize(bytes: number | undefined): string {
+  const size = bytes !== undefined ? bytes : 0;
+  if (size >= 1024 * 1024) {
+    return (size / (1024 * 1024)).toFixed(1) + ' M';
+  }
+  if (size >= 1024) {
+    return (size / 1024).toFixed(1) + ' KB';
+  }
+  return String(Math.max(1, size)) + ' B';
+}
+
+/** 按文件扩展名返回对应的微信风图标底色与缩写标签 */
+function resolveFileBadgeStyle(fileName: string | undefined): FileBadgeStyle {
+  const name = fileName !== undefined ? fileName.toLowerCase() : '';
+  const dotIdx = name.lastIndexOf('.');
+  const ext = dotIdx >= 0 && dotIdx < name.length - 1 ? name.slice(dotIdx + 1) : '';
+  if (ext === 'pdf') {
+    return { bgColor: '#DC3C3C', tag: 'PDF' };
+  }
+  if (ext === 'doc' || ext === 'docx') {
+    return { bgColor: '#2B6CB0', tag: 'DOC' };
+  }
+  if (ext === 'xls' || ext === 'xlsx' || ext === 'csv') {
+    return { bgColor: '#248A5A', tag: 'XLS' };
+  }
+  if (ext === 'ppt' || ext === 'pptx') {
+    return { bgColor: '#D96B27', tag: 'PPT' };
+  }
+  if (ext === 'zip' || ext === 'rar' || ext === '7z' || ext === 'tar' || ext === 'gz') {
+    return { bgColor: '#C97A16', tag: 'ZIP' };
+  }
+  if (ext === 'md' || ext === 'txt' || ext === 'json' || ext === 'ets' || ext === 'ts' || ext === 'swift' || ext === 'kt') {
+    return { bgColor: '#0E8A78', tag: ext.length <= 4 ? ext.toUpperCase() : 'TXT' };
+  }
+  return { bgColor: '#4A5BB5', tag: ext.length > 0 && ext.length <= 4 ? ext.toUpperCase() : 'FILE' };
+}
+
+/** 按原图宽高比约束图片气泡展示尺寸（min 96, maxW 188, maxH 210） */
+function calcImageDisplaySize(att: Attachment | undefined): ImageDisplaySize {
+  const rawW = att !== undefined && att.width !== undefined ? att.width : 0;
+  const rawH = att !== undefined && att.height !== undefined ? att.height : 0;
+  if (rawW <= 0 || rawH <= 0) {
+    return { width: 164, height: 164 };
+  }
+  const maxW = 188;
+  const maxH = 210;
+  const minSide = 96;
+  const ratio = rawW / rawH;
+  let w = maxW;
+  let h = Math.round(w / ratio);
+  if (h > maxH) {
+    h = maxH;
+    w = Math.round(h * ratio);
+  }
+  w = Math.max(minSide, Math.min(maxW, w));
+  h = Math.max(minSide, Math.min(maxH, h));
+  return { width: w, height: h };
+}
+
+/** 复制进度字典并更新/删除单项，触发 ArkUI @State 响应式重绘 */
+function cloneProgressMap(
+  source: Record<string, number>,
+  key: string,
+  value: number | undefined
+): Record<string, number> {
+  const next: Record<string, number> = {};
+  const keys = Object.keys(source);
+  for (let i = 0; i < keys.length; i++) {
+    const k = keys[i];
+    if (k !== key) {
+      next[k] = source[k];
+    }
+  }
+  if (value !== undefined) {
+    next[key] = value;
+  }
+  return next;
+}
+
 /**
- * ChatPage — 聊天页（NavDestination，支持 6 个扩展插槽）
+ * ChatPage — 聊天页（NavDestination，支持 6 个扩展插槽与全套微信风富媒体气泡）
  */
 @Component
 export struct ChatPage {
@@ -76,8 +224,17 @@ export struct ChatPage {
   @State private _showPlusPanel: boolean = false;
   @State private _selectedMsg: Message | null = null;
 
+  // 富媒体交互态：附件下载进度（0–100）、语音声波律动动画、大图/视频预览遮罩
+  @State private _downloadProgress: Record<string, number> = {};
+  @State private _playingVoiceId: string = '';
+  @State private _voiceWaveStep: number = 3;
+  @State private _previewImageUri: string = '';
+  @State private _previewVideoUri: string = '';
+
   private _listScroller: Scroller = new Scroller();
   private _unsub: (() => void) | null = null;
+  private _voiceAnimTimer: number = -1;
+  private _voiceStopTimer: number = -1;
 
   /** 初始化聊天会话并拉取历史消息、清除未读数 */
   private _initChat(param: ChatPageParam): void {
@@ -116,6 +273,7 @@ export struct ChatPage {
   }
 
   aboutToDisappear(): void {
+    this._stopVoicePlayback();
     if (this._unsub !== null) {
       this._unsub();
       this._unsub = null;
@@ -148,6 +306,170 @@ export struct ChatPage {
     };
     const sendIn: MessageSendInput = { message: msg };
     emKit.run(Ops.messageSend, sendIn).catch((): void => {});
+  }
+
+  /** 触发带实时进度的附件下载（视频 / 文件共用） */
+  private _startAttachmentDownload(msg: Message): void {
+    const key = getMessageKey(msg);
+    if (this._downloadProgress[key] !== undefined || msg.messageId.length === 0) {
+      return;
+    }
+    this._downloadProgress = cloneProgressMap(this._downloadProgress, key, 1);
+    emKitSdk.downloadAttachmentWithProgress(msg.messageId, (pct: number): void => {
+      this._downloadProgress = cloneProgressMap(this._downloadProgress, key, pct);
+    }).then((_localPath: string): void => {
+      this._downloadProgress = cloneProgressMap(this._downloadProgress, key, undefined);
+    }).catch((): void => {
+      this._downloadProgress = cloneProgressMap(this._downloadProgress, key, undefined);
+      const fb: FeedbackPayload = { kind: 'error', messageKey: 'download_failed' };
+      emKit.emitEvent(EventNames.feedback, fb as Object);
+    });
+  }
+
+  /** 停止语音播放并复位三道声波指示 */
+  private _stopVoicePlayback(): void {
+    if (this._voiceAnimTimer !== -1) {
+      clearInterval(this._voiceAnimTimer);
+      this._voiceAnimTimer = -1;
+    }
+    if (this._voiceStopTimer !== -1) {
+      clearTimeout(this._voiceStopTimer);
+      this._voiceStopTimer = -1;
+    }
+    this._playingVoiceId = '';
+    this._voiceWaveStep = 3;
+  }
+
+  /** 点击语音气泡：切换播放/停止并触发 1→2→3 声波逐级律动动画 */
+  private _toggleVoicePlayback(msg: Message): void {
+    const key = getMessageKey(msg);
+    if (this._playingVoiceId === key) {
+      this._stopVoicePlayback();
+      return;
+    }
+    this._stopVoicePlayback();
+
+    // 若为接收方且本地附件尚未下载，顺带静默拉取附件
+    if (
+      msg.direction === MessageDirection.Receive &&
+      !hasValidLocalFile(msg.attachment?.localPath) &&
+      msg.messageId.length > 0
+    ) {
+      emKitSdk.downloadAttachmentWithProgress(msg.messageId).catch((): void => {});
+    }
+
+    this._playingVoiceId = key;
+    this._voiceWaveStep = 1;
+    this._voiceAnimTimer = setInterval((): void => {
+      this._voiceWaveStep = (this._voiceWaveStep % 3) + 1;
+    }, 320);
+
+    const playMs = Math.max(1500, getVoiceSeconds(msg.attachment?.durationMs) * 1000);
+    this._voiceStopTimer = setTimeout((): void => {
+      this._stopVoicePlayback();
+    }, playMs);
+  }
+
+  /** 点击视频气泡：未下载时开始下载，已下载/发送方则打开视频播放层 */
+  private _onVideoBubbleTap(msg: Message): void {
+    const key = getMessageKey(msg);
+    if (this._downloadProgress[key] !== undefined) {
+      return;
+    }
+    const isSend = msg.direction === MessageDirection.Send;
+    const localPath = msg.attachment?.localPath;
+    const ready = isSend || hasValidLocalFile(localPath);
+    if (!ready) {
+      this._startAttachmentDownload(msg);
+      return;
+    }
+    const videoUri = resolveMediaUri(
+      hasValidLocalFile(localPath) ? localPath : msg.attachment?.remoteUrl
+    );
+    if (videoUri.length > 0) {
+      this._previewVideoUri = videoUri;
+    } else {
+      const fb: FeedbackPayload = { kind: 'info', messageKey: 'video_not_ready' };
+      emKit.emitEvent(EventNames.feedback, fb as Object);
+    }
+  }
+
+  /** 点击文件卡片：接收方未下载时触发带进度下载，已下载/发送方弹窗展示文件详情 */
+  private _onFileBubbleTap(msg: Message): void {
+    const key = getMessageKey(msg);
+    if (this._downloadProgress[key] !== undefined) {
+      return;
+    }
+    const isSend = msg.direction === MessageDirection.Send;
+    const localPath = msg.attachment?.localPath;
+    const hasLocal = hasValidLocalFile(localPath);
+    if (!isSend && !hasLocal) {
+      this._startAttachmentDownload(msg);
+      return;
+    }
+    const fileName = msg.attachment?.fileName ?? '未知文件';
+    const sizeText = formatFileSize(msg.attachment?.sizeBytes);
+    AlertDialog.show({
+      title: '文件详情',
+      message: fileName + '\n大小：' + sizeText + (localPath !== undefined && localPath.length > 0 ? '\n路径：' + localPath : ''),
+      autoCancel: true,
+      alignment: DialogAlignment.Center,
+      confirm: {
+        value: '知道了',
+        fontColor: EmColors.brand,
+        action: (): void => {},
+      },
+    });
+  }
+
+  /** 点击图片气泡：打开大图预览遮罩 */
+  private _onImageBubbleTap(msg: Message): void {
+    const uri = this._resolveImageSource(msg);
+    if (uri.length > 0) {
+      this._previewImageUri = uri;
+    }
+  }
+
+  /** 点击位置卡片：触发标准 Ops.locationView 操作 */
+  private _onLocationBubbleTap(msg: Message): void {
+    if (msg.location === undefined) {
+      return;
+    }
+    const viewIn: LocationViewInput = {
+      location: msg.location,
+      messageId: getMessageKey(msg),
+    };
+    emKit.run(Ops.locationView, viewIn).catch((): void => {});
+  }
+
+  /** 解析图片气泡最佳加载源（优先本地存在文件，其次缩略图，最后原图 URL） */
+  private _resolveImageSource(msg: Message): string {
+    const att = msg.attachment;
+    if (att === undefined) {
+      return '';
+    }
+    if (hasValidLocalFile(att.localPath)) {
+      return resolveMediaUri(att.localPath);
+    }
+    if (att.thumbnailUrl !== undefined && att.thumbnailUrl.length > 0) {
+      return resolveMediaUri(att.thumbnailUrl);
+    }
+    if (att.remoteUrl !== undefined && att.remoteUrl.length > 0) {
+      return resolveMediaUri(att.remoteUrl);
+    }
+    return resolveMediaUri(att.localPath);
+  }
+
+  /** 解析视频封面加载源 */
+  private _resolveVideoThumbSource(msg: Message): string {
+    const att = msg.attachment;
+    if (att === undefined) {
+      return '';
+    }
+    if (att.thumbnailUrl !== undefined && att.thumbnailUrl.length > 0) {
+      return resolveMediaUri(att.thumbnailUrl);
+    }
+    return '';
   }
 
   /** 复制消息文本到系统剪贴板并发出 feedback 事件 */
@@ -229,7 +551,7 @@ export struct ChatPage {
     return '';
   }
 
-  /** 判断是否需要展示时间分割条（与上一条消息间隔超过 5 分钟） */
+  /** 判断是否需要展示居中时间分组条（首条消息或与上一条消息间隔超过 5 分钟） */
   private _shouldShowTime(idx: number): boolean {
     if (idx === 0) {
       return true;
@@ -247,6 +569,455 @@ export struct ChatPage {
     return msg.from.length > 0 ? msg.from : this._conversationId;
   }
 
+  /** 触发消息长按菜单与命名意图 */
+  private _onBubbleLongPress(msg: Message): void {
+    this._selectedMsg = msg;
+    const payload: MessageLongPressPayload = { messageId: msg.messageId };
+    emKit.intents.emit(Intents.messageLongPress, payload);
+  }
+
+  // ── 富媒体气泡 @Builder ───────────────────────────────────────────────────
+
+  /** 纯净圆角图片气泡（无多余绿/白气泡外框） */
+  @Builder
+  private _imageBubble(msg: Message) {
+    Stack({ alignContent: Alignment.Center }) {
+      if (this._resolveImageSource(msg).length > 0) {
+        Image(this._resolveImageSource(msg))
+          .width('100%')
+          .height('100%')
+          .objectFit(ImageFit.Cover)
+      } else {
+        Text('图片')
+          .fontSize(13)
+          .fontColor(EmColors.muted)
+      }
+    }
+    .width(calcImageDisplaySize(msg.attachment).width)
+    .height(calcImageDisplaySize(msg.attachment).height)
+    .borderRadius(12)
+    .clip(true)
+    .backgroundColor(EmColors.brandSoft)
+    .onClick(() => {
+      this._onImageBubbleTap(msg);
+    })
+  }
+
+  /** 微信风视频三态气泡（封面 + 底部渐变 + M:SS 时长 + 播放/下载/环形进度条三态） */
+  @Builder
+  private _videoBubble(msg: Message) {
+    Stack({ alignContent: Alignment.Center }) {
+      // 底层视频封面缩略图
+      if (this._resolveVideoThumbSource(msg).length > 0) {
+        Image(this._resolveVideoThumbSource(msg))
+          .width('100%')
+          .height('100%')
+          .objectFit(ImageFit.Cover)
+      }
+
+      // 底部渐变暗角 + 右下角 M:SS 时长标签
+      Column() {
+        Blank()
+        Row() {
+          Blank()
+          Text(formatVideoDuration(msg.attachment?.durationMs))
+            .fontSize(11.5)
+            .fontWeight(FontWeight.Medium)
+            .fontColor('#FFFFFF')
+            .margin({ right: 8, bottom: 6 })
+        }
+        .width('100%')
+        .height(44)
+        .alignItems(VerticalAlign.Bottom)
+        .linearGradient({
+          direction: GradientDirection.Bottom,
+          colors: [['#00000000', 0.0], ['#8C000000', 1.0]],
+        })
+      }
+      .width('100%')
+      .height('100%')
+
+      // 中央三态圆形控制浮层：下载中（环形进度 + 百分比） / 已就绪（播放） / 未下载（下载箭头）
+      if (this._downloadProgress[getMessageKey(msg)] !== undefined) {
+        Stack({ alignContent: Alignment.Center }) {
+          Progress({
+            value: this._downloadProgress[getMessageKey(msg)],
+            total: 100,
+            type: ProgressType.Ring,
+          })
+            .width(44)
+            .height(44)
+            .color('#FFFFFF')
+            .backgroundColor('#47FFFFFF')
+            .style({ strokeWidth: 2.8 })
+
+          Text(String(this._downloadProgress[getMessageKey(msg)]) + '%')
+            .fontSize(11)
+            .fontWeight(FontWeight.Medium)
+            .fontColor('#FFFFFF')
+        }
+        .width(48)
+        .height(48)
+        .borderRadius(24)
+        .backgroundColor('#61000000')
+      } else {
+        Stack({ alignContent: Alignment.Center }) {
+          Text(
+            (msg.direction === MessageDirection.Send || hasValidLocalFile(msg.attachment?.localPath))
+              ? '▶'
+              : '↓'
+          )
+            .fontSize(18)
+            .fontWeight(FontWeight.Bold)
+            .fontColor('#FFFFFF')
+            .margin({
+              left: (msg.direction === MessageDirection.Send || hasValidLocalFile(msg.attachment?.localPath)) ? 3 : 0,
+            })
+        }
+        .width(48)
+        .height(48)
+        .borderRadius(24)
+        .backgroundColor('#61000000')
+        .border({ width: 1.6, color: '#EBFFFFFF' })
+      }
+    }
+    .width(196)
+    .height(152)
+    .borderRadius(12)
+    .clip(true)
+    .backgroundColor('#1A2220')
+    .onClick(() => {
+      this._onVideoBubbleTap(msg);
+    })
+  }
+
+  /** 微信风文件卡片（纯白圆角卡片 + 2 行文件名 + 大小/下载状态进度 + 后缀着色图标） */
+  @Builder
+  private _fileBubble(msg: Message) {
+    Row({ space: 10 }) {
+      Column({ space: 5 }) {
+        Text(msg.attachment?.fileName ?? '未知文件')
+          .fontSize(14.5)
+          .fontWeight(FontWeight.Medium)
+          .fontColor(EmColors.ink)
+          .maxLines(2)
+          .textOverflow({ overflow: TextOverflow.Ellipsis })
+          .width('100%')
+
+        if (this._downloadProgress[getMessageKey(msg)] !== undefined) {
+          Text('下载中 ' + String(this._downloadProgress[getMessageKey(msg)]) + '%')
+            .fontSize(11.5)
+            .fontColor(EmColors.brand)
+          Progress({
+            value: this._downloadProgress[getMessageKey(msg)],
+            total: 100,
+            type: ProgressType.Linear,
+          })
+            .width('100%')
+            .color(EmColors.brand)
+            .backgroundColor(EmColors.line)
+            .style({ strokeWidth: 3 })
+        } else {
+          Text(
+            msg.direction === MessageDirection.Send
+              ? formatFileSize(msg.attachment?.sizeBytes)
+              : (hasValidLocalFile(msg.attachment?.localPath)
+                ? (formatFileSize(msg.attachment?.sizeBytes) + ' · 已下载')
+                : (formatFileSize(msg.attachment?.sizeBytes) + ' · 点击下载'))
+          )
+            .fontSize(11.5)
+            .fontColor(EmColors.muted)
+        }
+      }
+      .layoutWeight(1)
+      .alignItems(HorizontalAlign.Start)
+
+      // 右侧按后缀着色的文档图标
+      Stack({ alignContent: Alignment.Center }) {
+        Text(resolveFileBadgeStyle(msg.attachment?.fileName).tag)
+          .fontSize(11)
+          .fontWeight(FontWeight.Bold)
+          .fontColor('#FFFFFF')
+      }
+      .width(42)
+      .height(48)
+      .borderRadius(8)
+      .backgroundColor(resolveFileBadgeStyle(msg.attachment?.fileName).bgColor)
+    }
+    .width(236)
+    .padding({ left: 12, right: 12, top: 12, bottom: 10 })
+    .backgroundColor(EmColors.surface)
+    .borderRadius(12)
+    .border({ width: 0.8, color: EmColors.line })
+    .alignItems(VerticalAlign.Center)
+    .onClick(() => {
+      this._onFileBubbleTap(msg);
+    })
+  }
+
+  /** 三道声波指示（支持 1→2→3 逐级律动动画；发送方自右向左递增，接收方自左向右递增） */
+  @Builder
+  private _voiceWaveBars(isSend: boolean, activeStep: number) {
+    Row({ space: 2.5 }) {
+      if (isSend) {
+        // 发送方：左高右低，自右向左 1→2→3 扩散
+        Column()
+          .width(2.5)
+          .height(14)
+          .borderRadius(1.5)
+          .backgroundColor('#FFFFFF')
+          .opacity(activeStep >= 3 ? 1.0 : 0.25)
+        Column()
+          .width(2.5)
+          .height(10)
+          .borderRadius(1.5)
+          .backgroundColor('#FFFFFF')
+          .opacity(activeStep >= 2 ? 1.0 : 0.25)
+        Column()
+          .width(2.5)
+          .height(6)
+          .borderRadius(1.5)
+          .backgroundColor('#FFFFFF')
+          .opacity(activeStep >= 1 ? 1.0 : 0.25)
+      } else {
+        // 接收方：左低右高，自左向右 1→2→3 扩散
+        Column()
+          .width(2.5)
+          .height(6)
+          .borderRadius(1.5)
+          .backgroundColor(EmColors.brand)
+          .opacity(activeStep >= 1 ? 1.0 : 0.25)
+        Column()
+          .width(2.5)
+          .height(10)
+          .borderRadius(1.5)
+          .backgroundColor(EmColors.brand)
+          .opacity(activeStep >= 2 ? 1.0 : 0.25)
+        Column()
+          .width(2.5)
+          .height(14)
+          .borderRadius(1.5)
+          .backgroundColor(EmColors.brand)
+          .opacity(activeStep >= 3 ? 1.0 : 0.25)
+      }
+    }
+    .height(18)
+    .alignItems(VerticalAlign.Center)
+  }
+
+  /** 微信风语音条（弹性宽度 + 三道声波逐级律动动画 + 秒数） */
+  @Builder
+  private _voiceBubble(msg: Message) {
+    Row({ space: 8 }) {
+      if (msg.direction === MessageDirection.Send) {
+        Blank()
+        Text(String(getVoiceSeconds(msg.attachment?.durationMs)) + '"')
+          .fontSize(14)
+          .fontWeight(FontWeight.Medium)
+          .fontColor(EmColors.surface)
+        this._voiceWaveBars(
+          true,
+          this._playingVoiceId === getMessageKey(msg) ? this._voiceWaveStep : 3
+        )
+      } else {
+        this._voiceWaveBars(
+          false,
+          this._playingVoiceId === getMessageKey(msg) ? this._voiceWaveStep : 3
+        )
+        Text(String(getVoiceSeconds(msg.attachment?.durationMs)) + '"')
+          .fontSize(14)
+          .fontWeight(FontWeight.Medium)
+          .fontColor(EmColors.ink)
+        Blank()
+      }
+    }
+    .width(calcVoiceBubbleWidth(msg.attachment?.durationMs))
+    .height(40)
+    .padding({ left: 13, right: 13 })
+    .borderRadius(
+      msg.direction === MessageDirection.Send
+        ? { topLeft: 14, topRight: 4, bottomLeft: 14, bottomRight: 14 }
+        : { topLeft: 4, topRight: 14, bottomLeft: 14, bottomRight: 14 }
+    )
+    .backgroundColor(msg.direction === MessageDirection.Send ? EmColors.brand : EmColors.surface)
+    .border(
+      msg.direction === MessageDirection.Receive
+        ? { width: 0.5, color: EmColors.line }
+        : { width: 0, color: Color.Transparent }
+    )
+    .onClick(() => {
+      this._toggleVoicePlayback(msg);
+    })
+  }
+
+  /** 内置位置地图卡片（当宿主未注册自定义气泡渲染器时兜底，直接支持 ext.thumbnailUrl 地图渲染） */
+  @Builder
+  private _locationBubble(msg: Message) {
+    Column({ space: 0 }) {
+      Column({ space: 2 }) {
+        Text(msg.location?.name ?? '位置')
+          .fontSize(14)
+          .fontWeight(FontWeight.Medium)
+          .fontColor(EmColors.ink)
+          .maxLines(1)
+          .textOverflow({ overflow: TextOverflow.Ellipsis })
+          .width('100%')
+
+        Text(
+          msg.location?.address !== undefined && msg.location.address.length > 0
+            ? msg.location.address
+            : (msg.location !== undefined
+              ? (msg.location.latitude.toFixed(4) + ', ' + msg.location.longitude.toFixed(4))
+              : '')
+        )
+          .fontSize(11.5)
+          .fontColor(EmColors.muted)
+          .maxLines(1)
+          .textOverflow({ overflow: TextOverflow.Ellipsis })
+          .width('100%')
+      }
+      .width('100%')
+      .padding({ left: 12, right: 12, top: 10, bottom: 8 })
+      .alignItems(HorizontalAlign.Start)
+
+      // 下方地图缩略图（支持 ext['thumbnailUrl'] 真实渲染）
+      Stack({ alignContent: Alignment.Center }) {
+        if (msg.ext['thumbnailUrl'] !== undefined && msg.ext['thumbnailUrl'].length > 0) {
+          Image(resolveMediaUri(msg.ext['thumbnailUrl']))
+            .width('100%')
+            .height('100%')
+            .objectFit(ImageFit.Cover)
+        } else {
+          Text('📍 地图预览')
+            .fontSize(12)
+            .fontColor(EmColors.muted)
+        }
+      }
+      .width('100%')
+      .height(110)
+      .backgroundColor(EmColors.brandSoft)
+    }
+    .width(230)
+    .backgroundColor(EmColors.surface)
+    .borderRadius(12)
+    .border({ width: 0.8, color: EmColors.line })
+    .clip(true)
+    .onClick(() => {
+      this._onLocationBubbleTap(msg);
+    })
+  }
+
+  /** 个人名片卡片气泡 */
+  @Builder
+  private _userCardBubble(msg: Message) {
+    Column({ space: 0 }) {
+      Row({ space: 10 }) {
+        Stack({ alignContent: Alignment.Center }) {
+          Text(emAvatarInitial(msg.card?.nickname ?? msg.card?.userId ?? '名'))
+            .fontSize(15)
+            .fontWeight(FontWeight.Bold)
+            .fontColor(EmColors.surface)
+        }
+        .width(40)
+        .height(40)
+        .borderRadius(8)
+        .backgroundColor(emAvatarColor(msg.card?.userId ?? 'card'))
+
+        Column({ space: 2 }) {
+          Text(msg.card?.nickname ?? msg.card?.userId ?? '用户')
+            .fontSize(14.5)
+            .fontWeight(FontWeight.Medium)
+            .fontColor(EmColors.ink)
+            .maxLines(1)
+            .textOverflow({ overflow: TextOverflow.Ellipsis })
+          Text(msg.card?.userId ?? '')
+            .fontSize(11.5)
+            .fontColor(EmColors.muted)
+            .maxLines(1)
+            .textOverflow({ overflow: TextOverflow.Ellipsis })
+        }
+        .layoutWeight(1)
+        .alignItems(HorizontalAlign.Start)
+      }
+      .width('100%')
+      .padding({ left: 12, right: 12, top: 12, bottom: 10 })
+
+      Divider().color(EmColors.line)
+
+      Text('个人名片')
+        .fontSize(11)
+        .fontColor(EmColors.muted)
+        .width('100%')
+        .padding({ left: 12, right: 12, top: 6, bottom: 6 })
+    }
+    .width(220)
+    .backgroundColor(EmColors.surface)
+    .borderRadius(12)
+    .border({ width: 0.8, color: EmColors.line })
+    .clip(true)
+  }
+
+  /** 默认文本消息气泡 */
+  @Builder
+  private _textBubble(msg: Message) {
+    Column() {
+      Text(emKit.renderMessageSummary(msg))
+        .fontSize(15)
+        .lineHeight(21)
+        .fontColor(msg.direction === MessageDirection.Send ? EmColors.surface : EmColors.ink)
+    }
+    .alignItems(HorizontalAlign.Start)
+    .padding({ left: 13, right: 13, top: 9, bottom: 9 })
+    .borderRadius(
+      msg.direction === MessageDirection.Send
+        ? { topLeft: 14, topRight: 4, bottomLeft: 14, bottomRight: 14 }
+        : { topLeft: 4, topRight: 14, bottomLeft: 14, bottomRight: 14 }
+    )
+    .backgroundColor(msg.direction === MessageDirection.Send ? EmColors.brand : EmColors.surface)
+    .border(
+      msg.direction === MessageDirection.Receive
+        ? { width: 0.5, color: EmColors.line }
+        : { width: 0, color: Color.Transparent }
+    )
+  }
+
+  /** 按消息类型分发气泡内容（优先走宿主注册的自定义气泡渲染器） */
+  @Builder
+  private _messageBubbleContent(msg: Message) {
+    Column() {
+      if (emKit.getMessageBubbleRenderer(msg.type) !== undefined) {
+        Column() {
+          emKit.getMessageBubbleRenderer(msg.type)!.builder(msg)
+        }
+        .onClick(() => {
+          if (msg.type === MessageType.Location) {
+            this._onLocationBubbleTap(msg);
+          }
+        })
+      } else if (msg.type === MessageType.Image) {
+        this._imageBubble(msg)
+      } else if (msg.type === MessageType.Video) {
+        this._videoBubble(msg)
+      } else if (msg.type === MessageType.File) {
+        this._fileBubble(msg)
+      } else if (msg.type === MessageType.Voice) {
+        this._voiceBubble(msg)
+      } else if (msg.type === MessageType.Location) {
+        this._locationBubble(msg)
+      } else if (msg.type === MessageType.UserCard) {
+        this._userCardBubble(msg)
+      } else {
+        this._textBubble(msg)
+      }
+    }
+    .gesture(
+      LongPressGesture({ repeat: false })
+        .onAction(() => {
+          this._onBubbleLongPress(msg);
+        })
+    )
+  }
+
   build() {
     NavDestination() {
       Stack({ alignContent: Alignment.Center }) {
@@ -259,15 +1030,19 @@ export struct ChatPage {
             ForEach(this._messages, (msg: Message, idx: number) => {
               ListItem() {
                 Column({ space: 6 }) {
-                  // 时间分隔标签
+                  // 居中时间分组条（相邻消息间隔 > 5 分钟，HH:mm / 昨天 HH:mm / 星期X HH:mm / M月d日 HH:mm）
                   if (this._shouldShowTime(idx) && msg.timestamp > 0) {
-                    Text(emFormatTime(msg.timestamp))
-                      .fontSize(11)
-                      .fontColor(EmColors.muted)
-                      .backgroundColor('#E7ECEA')
-                      .padding({ left: 8, right: 8, top: 2, bottom: 2 })
-                      .borderRadius(8)
-                      .margin({ top: 4, bottom: 2 })
+                    Row() {
+                      Text(emFormatMessageTime(msg.timestamp))
+                        .fontSize(11.5)
+                        .fontColor(EmColors.muted)
+                        .backgroundColor('#E7ECEA')
+                        .padding({ left: 8, right: 8, top: 2, bottom: 2 })
+                        .borderRadius(8)
+                    }
+                    .width('100%')
+                    .justifyContent(FlexAlign.Center)
+                    .margin({ top: 4, bottom: 2 })
                   }
 
                   this.bubbleTopSlot(msg)
@@ -305,7 +1080,7 @@ export struct ChatPage {
                       this.messageStatusSlot(msg)
                     }
 
-                    // 消息内容区（群聊接收方显示发送者昵称/ID + 微直角气泡）
+                    // 消息内容区（群聊接收方显示发送者昵称/ID + 对应类型气泡）
                     Column({ space: 3 }) {
                       if (msg.direction === MessageDirection.Receive && this._convType === ConversationType.Group) {
                         Text(msg.from)
@@ -314,33 +1089,7 @@ export struct ChatPage {
                           .padding({ left: 2 })
                       }
 
-                      Column() {
-                        Text(emKit.renderMessageSummary(msg))
-                          .fontSize(15)
-                          .lineHeight(21)
-                          .fontColor(msg.direction === MessageDirection.Send ? EmColors.surface : EmColors.ink)
-                      }
-                      .alignItems(HorizontalAlign.Start)
-                      .padding({ left: 13, right: 13, top: 9, bottom: 9 })
-                      .borderRadius(
-                        msg.direction === MessageDirection.Send
-                          ? { topLeft: 14, topRight: 4, bottomLeft: 14, bottomRight: 14 }
-                          : { topLeft: 4, topRight: 14, bottomLeft: 14, bottomRight: 14 }
-                      )
-                      .backgroundColor(msg.direction === MessageDirection.Send ? EmColors.brand : EmColors.surface)
-                      .border(
-                        msg.direction === MessageDirection.Receive
-                          ? { width: 0.5, color: EmColors.line }
-                          : { width: 0, color: Color.Transparent }
-                      )
-                      .gesture(
-                        LongPressGesture({ repeat: false })
-                          .onAction(() => {
-                            this._selectedMsg = msg;
-                            const payload: MessageLongPressPayload = { messageId: msg.messageId };
-                            emKit.intents.emit(Intents.messageLongPress, payload);
-                          })
-                      )
+                      this._messageBubbleContent(msg)
                     }
                     .alignItems(
                       msg.direction === MessageDirection.Send ? HorizontalAlign.End : HorizontalAlign.Start
@@ -374,7 +1123,7 @@ export struct ChatPage {
                 .width('100%')
                 .padding({ left: 12, right: 12 })
               }
-            }, (msg: Message): string => msg.messageId.length > 0 ? msg.messageId : msg.localId)
+            }, (msg: Message): string => getMessageKey(msg))
           }
           .width('100%')
           .layoutWeight(1)
@@ -630,6 +1379,57 @@ export struct ChatPage {
             .backgroundColor(EmColors.surface)
             .borderRadius(16)
             .clip(true)
+          }
+          .width('100%')
+          .height('100%')
+        }
+
+        // 大图预览遮罩
+        if (this._previewImageUri.length > 0) {
+          Stack({ alignContent: Alignment.Center }) {
+            Column()
+              .width('100%')
+              .height('100%')
+              .backgroundColor('#E6000000')
+
+            Image(this._previewImageUri)
+              .width('92%')
+              .height('80%')
+              .objectFit(ImageFit.Contain)
+          }
+          .width('100%')
+          .height('100%')
+          .onClick(() => {
+            this._previewImageUri = '';
+          })
+        }
+
+        // 视频播放遮罩
+        if (this._previewVideoUri.length > 0) {
+          Stack({ alignContent: Alignment.TopEnd }) {
+            Column() {
+              Video({ src: this._previewVideoUri })
+                .width('100%')
+                .height('100%')
+                .autoPlay(true)
+                .controls(true)
+                .objectFit(ImageFit.Contain)
+            }
+            .width('100%')
+            .height('100%')
+            .backgroundColor('#000000')
+
+            Button('关闭')
+              .height(34)
+              .fontSize(13)
+              .fontColor('#FFFFFF')
+              .backgroundColor('#80000000')
+              .borderRadius(17)
+              .padding({ left: 14, right: 14 })
+              .margin({ top: 16, right: 16 })
+              .onClick(() => {
+                this._previewVideoUri = '';
+              })
           }
           .width('100%')
           .height('100%')

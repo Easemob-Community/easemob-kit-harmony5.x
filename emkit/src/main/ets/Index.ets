@@ -1,7 +1,7 @@
-// @emkit/harmony 公开 API 入口（v0.3.0 翡翠绿设计稿全面对齐版）
+// @emkit/harmony 公开 API 入口（v0.3.2 富媒体气泡与时间分组升级版）
 
 // 主题与视觉工具
-export { EmColors, emAvatarColor, emAvatarInitial, emFormatTime } from './theme/EmTheme';
+export { EmColors, emAvatarColor, emAvatarInitial, emFormatTime, emFormatMessageTime } from './theme/EmTheme';
 
 // 核心框架
 export { Op } from './core/Op';
