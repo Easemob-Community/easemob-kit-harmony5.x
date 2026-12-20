@@ -1,4 +1,8 @@
-// 会话列表页：订阅 DataLayer 会话列表，支持置顶/免打扰标识、未读数、长按菜单与 @Builder 插槽
+// 会话列表页（对齐设计稿翡翠绿主题）：
+// - 顶部搜索框实时过滤会话
+// - 圆角彩色头像、未读红点、置顶浅绿底、时间格式化
+// - 长按弹操作菜单，删除会话带二次确认弹窗
+// - 保留 @BuilderParam 右侧插槽（SlotIds.conversationItemTrailing）
 
 import { emKit } from '../core/EmKit';
 import { emKitSdk } from '../core/EmKitSdk';
@@ -14,6 +18,7 @@ import {
   ConversationSetMutedInput,
   ConversationDeleteInput,
 } from '../catalog/Catalog';
+import { EmColors, emAvatarColor, emAvatarInitial, emFormatTime } from '../theme/EmTheme';
 
 /** 默认空插槽构建器 */
 @Builder
@@ -34,6 +39,7 @@ export struct ConversationListPage {
   onCreateGroupTap?: () => void = undefined;
 
   @State private _conversations: Conversation[] = [];
+  @State private _searchKeyword: string = '';
   @State private _activeActionConv: Conversation | null = null;
   private _unsub: (() => void) | null = null;
 
@@ -53,13 +59,7 @@ export struct ConversationListPage {
     }
   }
 
-  private _previewText(conv: Conversation): string {
-    if (conv.lastMessage === undefined) {
-      return '暂无消息';
-    }
-    return emKit.renderMessageSummary(conv.lastMessage);
-  }
-
+  /** 获取会话展示标题 */
   private _displayName(conv: Conversation): string {
     if (conv.name !== undefined && conv.name.length > 0) {
       return conv.name;
@@ -67,214 +67,370 @@ export struct ConversationListPage {
     return conv.conversationId;
   }
 
+  /** 获取最新消息预览文案 */
+  private _previewText(conv: Conversation): string {
+    if (conv.lastMessage === undefined) {
+      return '暂无消息';
+    }
+    return emKit.renderMessageSummary(conv.lastMessage);
+  }
+
+  /** 根据搜索关键字过滤会话列表 */
+  private _filteredConversations(): Conversation[] {
+    const kw = this._searchKeyword.trim().toLowerCase();
+    if (kw.length === 0) {
+      return this._conversations;
+    }
+    const result: Conversation[] = [];
+    for (let i = 0; i < this._conversations.length; i++) {
+      const c = this._conversations[i];
+      const name = this._displayName(c).toLowerCase();
+      const id = c.conversationId.toLowerCase();
+      const preview = this._previewText(c).toLowerCase();
+      if (name.indexOf(kw) >= 0 || id.indexOf(kw) >= 0 || preview.indexOf(kw) >= 0) {
+        result.push(c);
+      }
+    }
+    return result;
+  }
+
+  /** 弹出删除会话二次确认弹窗 */
+  private _confirmDeleteConversation(target: Conversation): void {
+    const title = this._displayName(target);
+    AlertDialog.show({
+      title: '删除会话',
+      message: '确认删除与「' + title + '」的会话并清空本地消息记录？',
+      autoCancel: true,
+      alignment: DialogAlignment.Center,
+      primaryButton: {
+        value: '取消',
+        fontColor: EmColors.muted,
+        action: (): void => {},
+      },
+      secondaryButton: {
+        value: '确认删除',
+        fontColor: EmColors.danger,
+        action: (): void => {
+          const delIn: ConversationDeleteInput = {
+            conversationId: target.conversationId,
+            type: target.type,
+            deleteMessages: true,
+          };
+          emKit.run(Ops.conversationDelete, delIn).catch((): void => {});
+        },
+      },
+    });
+  }
+
   build() {
-    Column() {
-      // 顶部标题栏
-      Row() {
-        Text('会话')
-          .fontSize(20)
-          .fontWeight(FontWeight.Bold)
-          .fontColor('#111827')
-        Blank()
-        Button('新建聊天')
-          .fontSize(13)
-          .height(32)
-          .margin({ right: 8 })
-          .onClick(() => {
-            emKit.intents.emit(Intents.conversationsNewChatTap, undefined);
-            if (this.onNewChatTap !== undefined) {
-              this.onNewChatTap();
-            }
-          })
-        Button('建群')
-          .fontSize(13)
-          .height(32)
-          .onClick(() => {
-            emKit.intents.emit(Intents.conversationsCreateGroupTap, undefined);
-            if (this.onCreateGroupTap !== undefined) {
-              this.onCreateGroupTap();
-            }
-          })
-      }
-      .width('100%')
-      .padding({ left: 16, right: 16, top: 12, bottom: 12 })
-      .backgroundColor('#FFFFFF')
-
-      Divider().color('#E5E7EB')
-
-      // 会话操作条（长按某条会话时展示快捷操作）
-      if (this._activeActionConv !== null) {
+    Stack({ alignContent: Alignment.Bottom }) {
+      Column() {
+        // 顶部标题栏
         Row({ space: 8 }) {
-          Text('操作: ' + this._displayName(this._activeActionConv))
+          Text('消息')
+            .fontSize(22)
+            .fontWeight(FontWeight.Bold)
+            .fontColor(EmColors.ink)
+          Blank()
+          Button('发起聊天')
             .fontSize(12)
-            .fontColor('#4B5563')
-            .maxLines(1)
+            .fontColor(EmColors.brand)
+            .backgroundColor(EmColors.brandSoft)
+            .height(32)
+            .borderRadius(16)
+            .padding({ left: 12, right: 12 })
+            .onClick(() => {
+              emKit.intents.emit(Intents.conversationsNewChatTap, undefined);
+              if (this.onNewChatTap !== undefined) {
+                this.onNewChatTap();
+              }
+            })
+          Button('建群')
+            .fontSize(12)
+            .fontColor(EmColors.surface)
+            .backgroundColor(EmColors.brand)
+            .height(32)
+            .borderRadius(16)
+            .padding({ left: 12, right: 12 })
+            .onClick(() => {
+              emKit.intents.emit(Intents.conversationsCreateGroupTap, undefined);
+              if (this.onCreateGroupTap !== undefined) {
+                this.onCreateGroupTap();
+              }
+            })
+        }
+        .width('100%')
+        .padding({ left: 16, right: 16, top: 14, bottom: 10 })
+        .backgroundColor(EmColors.surface)
+
+        // 顶部圆角搜索框
+        Row({ space: 8 }) {
+          Text('🔍')
+            .fontSize(13)
+            .fontColor(EmColors.muted)
+          TextInput({ placeholder: '搜索会话或消息', text: this._searchKeyword })
             .layoutWeight(1)
-          Button(this._activeActionConv.isPinned ? '取消置顶' : '置顶')
-            .fontSize(12)
-            .height(28)
-            .onClick(() => {
-              const target = this._activeActionConv;
-              if (target !== null) {
-                const pinIn: ConversationSetPinnedInput = {
-                  conversationId: target.conversationId,
-                  type: target.type,
-                  pinned: !target.isPinned,
-                };
-                emKit.run(Ops.conversationSetPinned, pinIn).catch((): void => {});
-              }
-              this._activeActionConv = null;
+            .height(36)
+            .fontSize(14)
+            .fontColor(EmColors.ink)
+            .placeholderColor(EmColors.muted)
+            .backgroundColor(Color.Transparent)
+            .padding({ left: 0, right: 0 })
+            .onChange((v: string) => {
+              this._searchKeyword = v;
             })
-          Button(this._activeActionConv.isMuted ? '取消免打扰' : '免打扰')
-            .fontSize(12)
-            .height(28)
-            .onClick(() => {
-              const target = this._activeActionConv;
-              if (target !== null) {
-                const muteIn: ConversationSetMutedInput = {
-                  conversationId: target.conversationId,
-                  type: target.type,
-                  muted: !target.isMuted,
-                };
-                emKit.run(Ops.conversationSetMuted, muteIn).catch((): void => {});
-              }
-              this._activeActionConv = null;
-            })
-          Button('删除')
-            .fontSize(12)
-            .height(28)
-            .backgroundColor('#EF4444')
-            .onClick(() => {
-              const target = this._activeActionConv;
-              if (target !== null) {
-                const delIn: ConversationDeleteInput = {
-                  conversationId: target.conversationId,
-                  type: target.type,
-                  deleteMessages: true,
-                };
-                emKit.run(Ops.conversationDelete, delIn).catch((): void => {});
-              }
-              this._activeActionConv = null;
-            })
-          Button('关闭')
-            .fontSize(12)
-            .height(28)
-            .backgroundColor('#9CA3AF')
-            .onClick(() => {
-              this._activeActionConv = null;
-            })
+          if (this._searchKeyword.length > 0) {
+            Text('✕')
+              .fontSize(13)
+              .fontColor(EmColors.muted)
+              .padding({ left: 6, right: 4 })
+              .onClick(() => {
+                this._searchKeyword = '';
+              })
+          }
         }
         .width('100%')
-        .padding({ left: 12, right: 12, top: 8, bottom: 8 })
-        .backgroundColor('#F3F4F6')
-      }
+        .padding({ left: 12, right: 12 })
+        .height(38)
+        .backgroundColor(EmColors.bg)
+        .borderRadius(10)
+        .margin({ left: 16, right: 16, bottom: 10 })
 
-      if (this._conversations.length === 0) {
-        Column() {
-          Text('暂无会话')
-            .fontSize(15)
-            .fontColor('#9CA3AF')
-        }
-        .width('100%')
-        .layoutWeight(1)
-        .justifyContent(FlexAlign.Center)
-      } else {
-        List() {
-          ForEach(this._conversations, (conv: Conversation) => {
-            ListItem() {
-              Row({ space: 12 }) {
-                // 头像占位
-                Stack() {
-                  Text(conv.type === ConversationType.Group ? '群' : '聊')
-                    .fontSize(16)
-                    .fontWeight(FontWeight.Bold)
-                    .fontColor('#FFFFFF')
-                }
-                .width(44)
-                .height(44)
-                .borderRadius(22)
-                .backgroundColor(conv.type === ConversationType.Group ? '#10B981' : '#2563EB')
+        Divider().color(EmColors.line)
 
-                // 标题与最新消息摘要
-                Column({ space: 4 }) {
-                  Row({ space: 6 }) {
-                    Text(this._displayName(conv))
-                      .fontSize(16)
-                      .fontWeight(FontWeight.Medium)
-                      .fontColor('#111827')
-                      .maxLines(1)
-                    if (conv.isPinned) {
-                      Text('置顶')
-                        .fontSize(10)
-                        .fontColor('#2563EB')
-                        .backgroundColor('#DBEAFE')
-                        .padding({ left: 4, right: 4, top: 2, bottom: 2 })
-                        .borderRadius(4)
+        // 会话列表主体
+        if (this._filteredConversations().length === 0) {
+          Column({ space: 8 }) {
+            Text(this._searchKeyword.trim().length > 0 ? '未找到匹配会话' : '暂无会话')
+              .fontSize(15)
+              .fontColor(EmColors.muted)
+            if (this._searchKeyword.trim().length === 0) {
+              Text('点击右上角「发起聊天」或「建群」开始沟通')
+                .fontSize(12)
+                .fontColor(EmColors.muted)
+            }
+          }
+          .width('100%')
+          .layoutWeight(1)
+          .justifyContent(FlexAlign.Center)
+          .backgroundColor(EmColors.bg)
+        } else {
+          List() {
+            ForEach(this._filteredConversations(), (conv: Conversation) => {
+              ListItem() {
+                Row({ space: 12 }) {
+                  // 圆角彩色头像 + 未读红点角标
+                  Stack({ alignContent: Alignment.TopEnd }) {
+                    Stack() {
+                      Text(conv.type === ConversationType.Group ? '群' : emAvatarInitial(this._displayName(conv)))
+                        .fontSize(17)
+                        .fontWeight(FontWeight.Bold)
+                        .fontColor(EmColors.surface)
                     }
-                    if (conv.isMuted) {
-                      Text('免打扰')
+                    .width(46)
+                    .height(46)
+                    .borderRadius(12)
+                    .backgroundColor(emAvatarColor(conv.conversationId))
+
+                    if (conv.unreadCount > 0) {
+                      Text(conv.unreadCount > 99 ? '99+' : String(conv.unreadCount))
                         .fontSize(10)
-                        .fontColor('#6B7280')
-                        .backgroundColor('#E5E7EB')
-                        .padding({ left: 4, right: 4, top: 2, bottom: 2 })
-                        .borderRadius(4)
+                        .fontWeight(FontWeight.Bold)
+                        .fontColor(EmColors.surface)
+                        .backgroundColor(conv.isMuted ? EmColors.muted : EmColors.danger)
+                        .constraintSize({ minWidth: 18 })
+                        .height(18)
+                        .textAlign(TextAlign.Center)
+                        .padding({ left: 5, right: 5 })
+                        .borderRadius(9)
+                        .border({ width: 1.5, color: conv.isPinned ? EmColors.brandSoft : EmColors.surface })
+                        .offset({ x: 4, y: -4 })
                     }
                   }
-                  Text(this._previewText(conv))
-                    .fontSize(13)
-                    .fontColor('#6B7280')
-                    .maxLines(1)
-                }
-                .alignItems(HorizontalAlign.Start)
-                .layoutWeight(1)
+                  .width(46)
+                  .height(46)
 
-                // 未读红点
-                if (conv.unreadCount > 0) {
-                  Text(conv.unreadCount > 99 ? '99+' : String(conv.unreadCount))
-                    .fontSize(11)
-                    .fontColor('#FFFFFF')
-                    .backgroundColor(conv.isMuted ? '#9CA3AF' : '#EF4444')
-                    .padding({ left: 6, right: 6, top: 2, bottom: 2 })
-                    .borderRadius(10)
-                }
+                  // 标题、徽标、时间与消息摘要
+                  Column({ space: 5 }) {
+                    Row({ space: 6 }) {
+                      Text(this._displayName(conv))
+                        .fontSize(16)
+                        .fontWeight(FontWeight.Medium)
+                        .fontColor(EmColors.ink)
+                        .maxLines(1)
+                        .textOverflow({ overflow: TextOverflow.Ellipsis })
+                        .layoutWeight(1)
 
-                // 开放右侧插槽（SlotIds.conversationItemTrailing）
-                this.itemTrailingSlot(conv)
+                      if (conv.isPinned) {
+                        Text('置顶')
+                          .fontSize(10)
+                          .fontColor(EmColors.brand)
+                          .backgroundColor(EmColors.brandTint)
+                          .padding({ left: 5, right: 5, top: 1, bottom: 1 })
+                          .borderRadius(4)
+                      }
+                      if (conv.isMuted) {
+                        Text('免打扰')
+                          .fontSize(10)
+                          .fontColor(EmColors.muted)
+                          .backgroundColor(EmColors.bg)
+                          .padding({ left: 5, right: 5, top: 1, bottom: 1 })
+                          .borderRadius(4)
+                      }
+                      Text(emFormatTime(conv.lastMessageAt))
+                        .fontSize(11)
+                        .fontColor(EmColors.muted)
+                    }
+                    .width('100%')
+
+                    Text(this._previewText(conv))
+                      .fontSize(13)
+                      .fontColor(EmColors.muted)
+                      .maxLines(1)
+                      .textOverflow({ overflow: TextOverflow.Ellipsis })
+                      .width('100%')
+                  }
+                  .alignItems(HorizontalAlign.Start)
+                  .layoutWeight(1)
+
+                  // 开放右侧插槽（SlotIds.conversationItemTrailing）
+                  this.itemTrailingSlot(conv)
+                }
+                .width('100%')
+                .padding({ left: 16, right: 16, top: 12, bottom: 12 })
+                .backgroundColor(conv.isPinned ? EmColors.brandSoft : EmColors.surface)
+                .onClick(() => {
+                  const payload: ConversationTapPayload = {
+                    conversationId: conv.conversationId,
+                    type: conv.type,
+                  };
+                  emKit.intents.emit(Intents.conversationTap, payload);
+                  if (this.onSelectConversation !== undefined) {
+                    this.onSelectConversation(conv);
+                  }
+                })
+                .gesture(
+                  LongPressGesture({ repeat: false })
+                    .onAction(() => {
+                      this._activeActionConv = conv;
+                      const payload: ConversationLongPressPayload = {
+                        conversationId: conv.conversationId,
+                        type: conv.type,
+                      };
+                      emKit.intents.emit(Intents.conversationLongPress, payload);
+                    })
+                )
               }
+            }, (conv: Conversation): string => conv.type + ':' + conv.conversationId)
+          }
+          .divider({ strokeWidth: 0.5, color: EmColors.line, startMargin: 74, endMargin: 16 })
+          .width('100%')
+          .layoutWeight(1)
+          .backgroundColor(EmColors.bg)
+        }
+      }
+      .width('100%')
+      .height('100%')
+      .backgroundColor(EmColors.surface)
+
+      // 长按会话底部操作弹窗
+      if (this._activeActionConv !== null) {
+        Column() {
+          // 半透明遮罩
+          Blank()
+            .width('100%')
+            .layoutWeight(1)
+            .backgroundColor('#55000000')
+            .onClick(() => {
+              this._activeActionConv = null;
+            })
+
+          Column({ space: 2 }) {
+            Text(this._displayName(this._activeActionConv))
+              .fontSize(13)
+              .fontColor(EmColors.muted)
+              .padding({ top: 14, bottom: 10 })
+
+            Divider().color(EmColors.line)
+
+            Button(this._activeActionConv.isPinned ? '取消置顶' : '置顶会话')
               .width('100%')
-              .padding({ left: 16, right: 16, top: 12, bottom: 12 })
-              .backgroundColor(conv.isPinned ? '#F9FAFB' : '#FFFFFF')
+              .height(48)
+              .fontSize(16)
+              .fontColor(EmColors.ink)
+              .backgroundColor(EmColors.surface)
               .onClick(() => {
-                const payload: ConversationTapPayload = {
-                  conversationId: conv.conversationId,
-                  type: conv.type,
-                };
-                emKit.intents.emit(Intents.conversationTap, payload);
-                if (this.onSelectConversation !== undefined) {
-                  this.onSelectConversation(conv);
+                const target = this._activeActionConv;
+                this._activeActionConv = null;
+                if (target !== null) {
+                  const pinIn: ConversationSetPinnedInput = {
+                    conversationId: target.conversationId,
+                    type: target.type,
+                    pinned: !target.isPinned,
+                  };
+                  emKit.run(Ops.conversationSetPinned, pinIn).catch((): void => {});
                 }
               })
-              .gesture(
-                LongPressGesture({ repeat: false })
-                  .onAction(() => {
-                    this._activeActionConv = conv;
-                    const payload: ConversationLongPressPayload = {
-                      conversationId: conv.conversationId,
-                      type: conv.type,
-                    };
-                    emKit.intents.emit(Intents.conversationLongPress, payload);
-                  })
-              )
-            }
-          }, (conv: Conversation): string => conv.type + ':' + conv.conversationId)
+
+            Divider().color(EmColors.line)
+
+            Button(this._activeActionConv.isMuted ? '取消免打扰' : '消息免打扰')
+              .width('100%')
+              .height(48)
+              .fontSize(16)
+              .fontColor(EmColors.ink)
+              .backgroundColor(EmColors.surface)
+              .onClick(() => {
+                const target = this._activeActionConv;
+                this._activeActionConv = null;
+                if (target !== null) {
+                  const muteIn: ConversationSetMutedInput = {
+                    conversationId: target.conversationId,
+                    type: target.type,
+                    muted: !target.isMuted,
+                  };
+                  emKit.run(Ops.conversationSetMuted, muteIn).catch((): void => {});
+                }
+              })
+
+            Divider().color(EmColors.line)
+
+            Button('删除会话')
+              .width('100%')
+              .height(48)
+              .fontSize(16)
+              .fontColor(EmColors.danger)
+              .backgroundColor(EmColors.surface)
+              .onClick(() => {
+                const target = this._activeActionConv;
+                this._activeActionConv = null;
+                if (target !== null) {
+                  this._confirmDeleteConversation(target);
+                }
+              })
+
+            Divider().strokeWidth(8).color(EmColors.bg)
+
+            Button('取消')
+              .width('100%')
+              .height(48)
+              .fontSize(16)
+              .fontColor(EmColors.muted)
+              .backgroundColor(EmColors.surface)
+              .onClick(() => {
+                this._activeActionConv = null;
+              })
+          }
+          .width('100%')
+          .backgroundColor(EmColors.surface)
+          .borderRadius({ topLeft: 16, topRight: 16 })
+          .padding({ bottom: 12 })
         }
-        .divider({ strokeWidth: 0.5, color: '#F3F4F6', startMargin: 72, endMargin: 16 })
         .width('100%')
-        .layoutWeight(1)
+        .height('100%')
       }
     }
     .width('100%')
     .height('100%')
-    .backgroundColor('#FFFFFF')
   }
 }

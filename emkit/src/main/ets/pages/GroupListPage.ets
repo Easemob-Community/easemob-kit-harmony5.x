@@ -1,8 +1,9 @@
-// 群列表页：展示当前用户已加入的全部群组
+// 群列表页（对齐设计稿翡翠绿主题）：展示当前用户已加入的全部群组
 
 import { emKit } from '../core/EmKit';
 import { emKitSdk } from '../core/EmKitSdk';
 import { Ops, Intents, Group, ConversationType, ConversationTapPayload, GroupLoadJoinedInput } from '../catalog/Catalog';
+import { EmColors, emAvatarColor } from '../theme/EmTheme';
 
 /**
  * GroupListPage — 群列表（NavDestination）
@@ -33,40 +34,48 @@ export struct GroupListPage {
         Column() {
           Text('暂未加入任何群组')
             .fontSize(15)
-            .fontColor('#9CA3AF')
+            .fontColor(EmColors.muted)
         }
         .width('100%')
         .height('100%')
         .justifyContent(FlexAlign.Center)
+        .backgroundColor(EmColors.bg)
       } else {
-        List() {
+        List({ space: 10 }) {
           ForEach(this._groups, (g: Group) => {
             ListItem() {
               Row({ space: 12 }) {
                 Stack() {
                   Text('群')
-                    .fontSize(15)
+                    .fontSize(16)
                     .fontWeight(FontWeight.Bold)
-                    .fontColor('#FFFFFF')
+                    .fontColor(EmColors.surface)
                 }
-                .width(40)
-                .height(40)
-                .borderRadius(20)
-                .backgroundColor('#10B981')
+                .width(44)
+                .height(44)
+                .borderRadius(12)
+                .backgroundColor(emAvatarColor(g.groupId))
 
                 Column({ space: 4 }) {
-                  Text(g.name ?? g.groupId)
+                  Text(g.name !== undefined && g.name.length > 0 ? g.name : g.groupId)
                     .fontSize(16)
-                    .fontColor('#111827')
-                  Text('成员数: ' + String(g.memberCount))
+                    .fontWeight(FontWeight.Medium)
+                    .fontColor(EmColors.ink)
+                  Text('成员数：' + String(g.memberCount))
                     .fontSize(12)
-                    .fontColor('#6B7280')
+                    .fontColor(EmColors.muted)
                 }
                 .alignItems(HorizontalAlign.Start)
                 .layoutWeight(1)
+
+                Text('›')
+                  .fontSize(20)
+                  .fontColor(EmColors.muted)
               }
               .width('100%')
-              .padding({ left: 16, right: 16, top: 12, bottom: 12 })
+              .padding(14)
+              .backgroundColor(EmColors.surface)
+              .borderRadius(12)
               .onClick(() => {
                 const payload: ConversationTapPayload = {
                   conversationId: g.groupId,
@@ -77,12 +86,14 @@ export struct GroupListPage {
             }
           }, (g: Group): string => g.groupId)
         }
-        .divider({ strokeWidth: 0.5, color: '#F3F4F6' })
         .width('100%')
         .height('100%')
+        .padding({ left: 16, right: 16, top: 12, bottom: 16 })
+        .backgroundColor(EmColors.bg)
       }
     }
     .title('我的群聊')
+    .backgroundColor(EmColors.bg)
   }
 }
 

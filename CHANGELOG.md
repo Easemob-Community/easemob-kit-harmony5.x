@@ -1,5 +1,24 @@
 # 变更日志 (CHANGELOG)
 
+## [0.3.0] - 2026-12-20
+
+- **修改人**：鸿蒙端同步工程师（Antigravity）
+- **版本说明**：严格对齐父仓库设计稿 `design/uikit-design.html` 与 iOS 端 `v0.2.0` 验收标准，全面升级 `@emkit/harmony` 视觉主题与核心交互（ArkTS 严格类型，无 `any`）。
+- **变更内容**：
+  - **翡翠绿主题体系（`EmTheme.ets`）**：统一翡翠绿主色 `#0E8A78`、浅绿柔底 `#EDF3F1`、浅灰绿背景 `#F2F5F4`、纯白卡片 `#FFFFFF`、深绿黑正文 `#16201E`、辅助灰 `#7E8C88`、分割线 `#E4E9E7`、未读红/危险红 `#E5484D`，提供彩色圆角头像哈希配色与时间格式化工具。
+  - **会话列表与通讯录升级**：
+    - `ConversationListPage`：新增顶部圆角搜索框、圆角彩色头像、未读红点角标、置顶浅绿底、时间格式化、底部长按操作菜单及删除会话二次确认弹窗。
+    - `ContactListPage`：新增顶部搜索框、「新的朋友」（琥珀橙图标 + 红点）与「我的群聊」（翡翠绿图标）入口、长按删除好友二次确认弹窗。
+    - 新增 `AddContactPage`（并在 `EmKitPageBuilder` 注册 `ADD_CONTACT_PAGE_NAME`）：对接 `Ops.contactSearchUser` 真模糊搜索与附言发送好友申请。
+    - `ContactRequestListPage`：纯白卡片展示完整验证附言与直接「同意 / 拒绝」按钮。
+  - **多选建群与危险操作二次确认**：
+    - `GroupInfoFormPage`：升级为「群名称 + 群简介 + 勾选好友多选列表」一站式发起群聊页，兼容流程模式与直达模式。
+    - `GroupDetailPage`：退出群聊、解散群聊均补充二次确认弹窗。
+  - **聊天页与加号面板升级**：
+    - `ChatPage`：左右圆角彩色头像、翡翠绿/白底微直角气泡、消息列表自动滚底、长按弹消息操作菜单（复制至剪贴板/撤回/删除二次确认/翻译占位触发 `feature.unavailable`）、底部语音/输入框/表情快捷面板/动态 `+` 或发送按钮。
+    - `ComposerPlusPanel`：升级为 4×2 白底圆角图标卡片网格与翡翠绿指示器。
+  - **构建验证**：`hvigorw assembleHar`（`emkit` HAR）及 `entry`、`emkit_runner` HAP 均 0 错误构建通过。
+
 ## [0.2.0] - 2026-12-20
 
 - **修改人**：鸿蒙端主程（Antigravity）

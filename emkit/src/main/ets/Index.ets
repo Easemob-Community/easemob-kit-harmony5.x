@@ -1,4 +1,7 @@
-// @emkit/harmony 公开 API 入口（一期正式版 0.2.0）
+// @emkit/harmony 公开 API 入口（v0.3.0 翡翠绿设计稿全面对齐版）
+
+// 主题与视觉工具
+export { EmColors, emAvatarColor, emAvatarInitial, emFormatTime } from './theme/EmTheme';
 
 // 核心框架
 export { Op } from './core/Op';
@@ -55,6 +58,7 @@ export { ConversationListPage } from './pages/ConversationListPage';
 export { ChatPage, ChatPageBuilder } from './pages/ChatPage';
 export { ContactListPage } from './pages/ContactListPage';
 export { ContactRequestListPage, ContactRequestListPageBuilder } from './pages/ContactRequestListPage';
+export { AddContactPage, AddContactPageBuilder } from './pages/AddContactPage';
 export { UserProfilePage, UserProfilePageBuilder } from './pages/UserProfilePage';
 export { RequestComposePage, RequestComposePageBuilder } from './pages/RequestComposePage';
 export { GroupListPage, GroupListPageBuilder } from './pages/GroupListPage';
@@ -62,7 +66,7 @@ export { GroupDetailPage, GroupDetailPageBuilder } from './pages/GroupDetailPage
 export { GroupMemberListPage, GroupMemberListPageBuilder } from './pages/GroupMemberListPage';
 export { GroupInfoFormPage, GroupInfoFormPageBuilder } from './pages/GroupInfoFormPage';
 export { NewChatPage, NewChatPageBuilder } from './pages/NewChatPage';
-export { EmKitPageBuilder } from './pages/EmKitPageBuilder';
+export { EmKitPageBuilder, ADD_CONTACT_PAGE_NAME } from './pages/EmKitPageBuilder';
 
 // Spike 兼容导出（保留供 T1–T10 回归用例使用）
 export { FakeSdk, fakeSdk, FriendRequestCall } from './scenario/FakeSdk';

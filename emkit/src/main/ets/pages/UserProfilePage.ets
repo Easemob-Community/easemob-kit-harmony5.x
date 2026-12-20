@@ -1,18 +1,12 @@
+// 用户详情页（对齐设计稿翡翠绿主题，严格保留 NavDestination 流程步骤契约）
+
 import { NavHandle, NavPageParam } from '../core/NavAdapter';
 import { emKit } from '../core/EmKit';
 import { ContactAddData } from '../scenario/ContactAddData';
+import { EmColors, emAvatarColor, emAvatarInitial } from '../theme/EmTheme';
 
 /**
- * UserProfilePage — shows a user and an "Add Friend" button.
- *
- * Nav contract (HarmonyOS NavDestination):
- *   Pushed via NavPathStack.pushPathByName('UserProfilePage', NavPageParam).
- *   • User clicks 加好友 → handle.report({ kind: 'ok', value: '' }), system pops.
- *   • System back (onBackPressed) → handle.report({ kind: 'back', value: '' }),
- *     return false so the system pops the page.
- *
- * Data: reads data.userId from session via emKit.sessions.
- * This page produces no output field; the userProfile step only advances flow.
+ * UserProfilePage — 展示用户详情与「加好友」主操作（NavDestination）
  */
 @Component
 export struct UserProfilePage {
@@ -21,20 +15,52 @@ export struct UserProfilePage {
 
   build() {
     NavDestination() {
-      Column({ space: 24 }) {
-        Text('用户 ID: ' + this._userId)
-          .fontSize(18)
+      Column({ space: 20 }) {
+        Column({ space: 12 }) {
+          Stack() {
+            Text(emAvatarInitial(this._userId))
+              .fontSize(26)
+              .fontWeight(FontWeight.Bold)
+              .fontColor(EmColors.surface)
+          }
+          .width(68)
+          .height(68)
+          .borderRadius(16)
+          .backgroundColor(emAvatarColor(this._userId))
+
+          Text(this._userId)
+            .fontSize(19)
+            .fontWeight(FontWeight.Bold)
+            .fontColor(EmColors.ink)
+
+          Text('用户 ID：' + this._userId)
+            .fontSize(13)
+            .fontColor(EmColors.muted)
+        }
+        .width('100%')
+        .padding(24)
+        .backgroundColor(EmColors.surface)
+        .borderRadius(14)
+
         Button('加好友')
-          .width('80%')
+          .width('100%')
+          .height(46)
+          .fontSize(16)
+          .fontWeight(FontWeight.Medium)
+          .fontColor(EmColors.surface)
+          .backgroundColor(EmColors.brand)
+          .borderRadius(12)
           .onClick(() => {
             this._handle.report({ kind: 'ok', value: '' });
           })
       }
       .width('100%')
-      .padding(24)
-      .justifyContent(FlexAlign.Center)
+      .height('100%')
+      .padding(16)
+      .backgroundColor(EmColors.bg)
     }
     .title('用户详情')
+    .backgroundColor(EmColors.bg)
     .onReady((ctx: NavDestinationContext) => {
       const p = ctx.pathInfo.param as NavPageParam;
       this._handle = p.handle;
@@ -45,9 +71,9 @@ export struct UserProfilePage {
       }
     })
     .onBackPressed(() => {
-      // Back detection lives here and only here (Harmony adapter convention).
+      // 返回检测集中在适配层/页面 onBackPressed 单一入口
       this._handle.report({ kind: 'back', value: '' });
-      return false; // let the system pop
+      return false;
     })
   }
 }
