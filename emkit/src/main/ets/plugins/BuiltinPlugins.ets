@@ -52,6 +52,7 @@ import {
   MessageDirection,
   ConversationType,
   CandidateSource,
+  CaptureMode,
   Location,
   MediaFile,
   UserCard,
@@ -283,6 +284,8 @@ export function createBuiltinCardPlugin(kit: EmKit): EmKitPlugin {
       api.registerOp(
         Ops.contactPick,
         async (input: ContactPickInput): Promise<ContactPickOutput> => {
+          // 默认占位实现：未由宿主覆盖时发出 feature.custom 通知宿主，避免点击无反馈
+          emitCustom(api, ComposerPlusActions.card);
           const out: ContactPickOutput = { userId: input.groupId ?? '' };
           return out;
         }
@@ -360,6 +363,8 @@ export function createBuiltinFilePlugin(kit: EmKit): EmKitPlugin {
       api.registerOp(
         Ops.filePick,
         async (_input: void): Promise<FilePickOutput> => {
+          // 默认占位实现：未由宿主覆盖时发出 feature.custom 通知宿主
+          emitCustom(api, ComposerPlusActions.file);
           const f: MediaFile = { localPath: '', fileName: 'example.txt', mimeType: 'text/plain' };
           const out: FilePickOutput = { file: f };
           return out;
@@ -428,6 +433,8 @@ export function createBuiltinMediaPlugin(kit: EmKit): EmKitPlugin {
       api.registerOp(
         Ops.mediaPickImage,
         async (_input: MediaPickImageInput): Promise<MediaPickImageOutput> => {
+          // 默认占位实现：未由宿主覆盖时发出 feature.custom 通知宿主
+          emitCustom(api, ComposerPlusActions.image);
           const out: MediaPickImageOutput = { files: [] };
           return out;
         }
@@ -436,6 +443,8 @@ export function createBuiltinMediaPlugin(kit: EmKit): EmKitPlugin {
       api.registerOp(
         Ops.mediaPickVideo,
         async (_input: void): Promise<MediaPickVideoOutput> => {
+          // 默认占位实现：未由宿主覆盖时发出 feature.custom 通知宿主
+          emitCustom(api, ComposerPlusActions.video);
           const f: MediaFile = { localPath: '' };
           const out: MediaPickVideoOutput = { file: f };
           return out;
@@ -445,6 +454,8 @@ export function createBuiltinMediaPlugin(kit: EmKit): EmKitPlugin {
       api.registerOp(
         Ops.mediaCapture,
         async (_input: MediaCaptureInput): Promise<MediaCaptureOutput> => {
+          // 默认占位实现：未由宿主覆盖时发出 feature.custom 通知宿主
+          emitCustom(api, ComposerPlusActions.camera);
           const f: MediaFile = { localPath: '' };
           const out: MediaCaptureOutput = { file: f };
           return out;
@@ -508,10 +519,12 @@ export function createBuiltinMediaPlugin(kit: EmKit): EmKitPlugin {
         new FnStep(MessageSendCaptureFlowSteps.capture, async (ctx: FlowCtx): Promise<StepResult<Object>> => {
           const d = ctx.data as MessageSendCaptureFlowData;
           if (d.file === undefined) {
-            emitCustom(api, ComposerPlusActions.camera);
-            return cancelResult;
+            // 通过 Ops.mediaCapture 采集，允许宿主 override 接入真实相机
+            const capIn: MediaCaptureInput = { mode: CaptureMode.Photo };
+            const res = await api.runOp(Ops.mediaCapture, capIn);
+            d.file = res.file;
           }
-          return okResult(d);
+          return (d.file !== undefined && d.file.localPath.length > 0) ? okResult(d) : cancelResult;
         }),
         new FnStep(MessageSendCaptureFlowSteps.send, async (ctx: FlowCtx): Promise<StepResult<Object>> => {
           const d = ctx.data as MessageSendCaptureFlowData;
@@ -573,6 +586,8 @@ export function createBuiltinVoicePlugin(kit: EmKit): EmKitPlugin {
       api.registerOp(
         Ops.voiceRecord,
         async (_input: VoiceRecordInput): Promise<VoiceRecordOutput> => {
+          // 默认占位实现：未由宿主覆盖时发出 feature.custom 通知宿主
+          emitCustom(api, 'voice.record');
           const f: MediaFile = { localPath: '', durationMs: 1000 };
           const out: VoiceRecordOutput = { file: f };
           return out;

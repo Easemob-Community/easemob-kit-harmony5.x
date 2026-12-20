@@ -1,5 +1,17 @@
 # 变更日志 (CHANGELOG)
 
+## [0.3.1] - 2026-12-20
+
+- **修改人**：鸿蒙端全量交互测试工程师（Antigravity）
+- **版本说明**：修复全量点击交互审查中发现的加号面板占位静默取消、拍摄流程未走 `Ops.mediaCapture`、语音按钮误导提示与消息撤回缺少二次确认弹窗问题。
+- **变更内容**：
+  - **`BuiltinPlugins.ets`**：
+    - 为 `Ops.mediaPickImage`、`Ops.mediaPickVideo`、`Ops.filePick`、`Ops.mediaCapture`、`Ops.contactPick`、`Ops.voiceRecord` 的默认占位实现补发 `EventNames.featureCustom` 事件，避免宿主未覆盖原生选择器时点击加号面板或语音按钮静默无反馈；
+    - 修复 `FlowNames.messageSendCaptureFlow` 直接跳过 `Ops.mediaCapture` 的问题，改为调用 `Ops.mediaCapture` 以便宿主通过 `override` 接入真实相机。
+  - **`ChatPage.ets`**：
+    - 消息长按菜单「撤回」补充二次确认弹窗（`_confirmRecallMessage`），并在撤回失败时发出 `EventNames.feedback`（`kind: 'error'`）提示；
+    - 语音模式「按住 说话」改为触发标准 `FlowNames.messageSendVoiceFlow` 流程，不再给出误导性的加号面板提示。
+
 ## [0.3.0] - 2026-12-20
 
 - **修改人**：鸿蒙端同步工程师（Antigravity）

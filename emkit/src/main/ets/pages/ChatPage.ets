@@ -11,6 +11,7 @@ import { emKitSdk } from '../core/EmKitSdk';
 import {
   Ops,
   Intents,
+  FlowNames,
   EventNames,
   FeatureIds,
   ConversationType,
@@ -23,6 +24,7 @@ import {
   MessageLoadHistoryInput,
   ConversationMarkReadInput,
   MessageSendInput,
+  MessageSendVoiceFlowData,
   MessageRecallInput,
   MessageDeleteInput,
   MessageResendInput,
@@ -159,6 +161,32 @@ export struct ChatPage {
     }
     const fb: FeedbackPayload = { kind: 'copied', messageKey: 'copied' };
     emKit.emitEvent(EventNames.feedback, fb as Object);
+  }
+
+  /** 二次确认后撤回消息 */
+  private _confirmRecallMessage(msg: Message): void {
+    AlertDialog.show({
+      title: '撤回消息',
+      message: '确认撤回这条消息吗？',
+      autoCancel: true,
+      alignment: DialogAlignment.Center,
+      primaryButton: {
+        value: '取消',
+        fontColor: EmColors.muted,
+        action: (): void => {},
+      },
+      secondaryButton: {
+        value: '确认撤回',
+        fontColor: EmColors.danger,
+        action: (): void => {
+          const recallIn: MessageRecallInput = { messageId: msg.messageId };
+          emKit.run(Ops.messageRecall, recallIn).catch((): void => {
+            const fb: FeedbackPayload = { kind: 'error', messageKey: 'recall_failed' };
+            emKit.emitEvent(EventNames.feedback, fb as Object);
+          });
+        },
+      },
+    });
   }
 
   /** 二次确认后删除消息 */
@@ -380,7 +408,7 @@ export struct ChatPage {
               })
 
             if (this._voiceMode) {
-              // 按住说话条（调用内置语音插件流程）
+              // 按住说话条（触发标准语音发送流程 message.sendVoiceFlow）
               Button('按住 说话')
                 .layoutWeight(1)
                 .height(38)
@@ -390,8 +418,11 @@ export struct ChatPage {
                 .backgroundColor(EmColors.bg)
                 .borderRadius(10)
                 .onClick(() => {
-                  const fb: FeedbackPayload = { kind: 'voice', messageKey: 'voice_hint' };
-                  emKit.emitEvent(EventNames.feedback, fb as Object);
+                  const voiceData: MessageSendVoiceFlowData = {
+                    conversationId: this._conversationId,
+                    type: this._convType,
+                  };
+                  emKit.runFlow(FlowNames.messageSendVoiceFlow, voiceData).catch((): void => {});
                 })
             } else {
               // 文本输入框
@@ -549,8 +580,7 @@ export struct ChatPage {
                     const m = this._selectedMsg;
                     this._selectedMsg = null;
                     if (m !== null) {
-                      const recallIn: MessageRecallInput = { messageId: m.messageId };
-                      emKit.run(Ops.messageRecall, recallIn).catch((): void => {});
+                      this._confirmRecallMessage(m);
                     }
                   })
               }
