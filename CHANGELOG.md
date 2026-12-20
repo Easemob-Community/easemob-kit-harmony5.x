@@ -11,6 +11,9 @@
     - `Ops.contactLoadList` 在宿主未提供 `userInfoProvider` 或返回空时，自动通过 `@easemob/chatsdk` 的 `client.userInfoManager().fetchUserInfoById` 按每批 100 个分批拉取好友 `nickname` 与 `avatarUrl`；
     - 与本地 `DataLayer` 缓存合并后同步调用 `upsertUsers` 与 `setContacts`，确保通讯录页与会话列表共用最新昵称与头像。
   - **构建与真机验证**：`harmony-demo` `hvigorw assembleHap` 编译零报错，鸿蒙模拟器真机实测 `emkit_harmony_a` 通讯录成功加载中文昵称（阿花、测试甲、陈小明、杜杰等）并正确呈现 A–Z 分组头与右侧 `AlphabetIndexer`。
+  - **开发者文档补全（纯文档，不变更版本号与业务源码）**：
+    - 补全自包含中文 [README.md](./README.md)：涵盖分层边界、一期能力清单（含 3801 汉字通讯录 A–Z 分组与原生 `AlphabetIndexer`、微信风富媒体双进度）、9 张真机/模拟器实拍界面展示、环境与依赖要求、本地模块与 GitHub Release HAR 集成指南、5 分钟 ArkTS 快速上手、`Navigation` + `NavPathStack` 导航嵌入、事件监听与进度订阅及常见问题排障；
+    - 新增自包含中文深度自定义指南 [docs/customization.md](./docs/customization.md)：涵盖五档 UI + 四档行为速查表、翡翠绿 `#0E8A78` 主题 Token、动作列表与自定义呈现器、`@BuilderParam` 局部插槽与整页替换、收发双方向位置地图卡片完整中间件与渲染器案例、`Op` 介入/意图改绑/流程编排/`pushPage` + `NavHandle`/`upsertUsers` 与 `EmKitPlugin` 插件开发及冲突治理。
 
 ## [0.3.4] - 2026-12-20
 
