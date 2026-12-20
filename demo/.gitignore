@@ -1,0 +1,16 @@
+# dependencies
+node_modules/
+oh_modules/
+.hvigor/
+.hvigor-pre/
+build/
+.har/
+
+# env
+.env
+
+# IDE
+.idea/
+*.iml
+.DS_Store
+*.log

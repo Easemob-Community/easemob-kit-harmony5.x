@@ -1,0 +1,7 @@
+{
+  "modelVersion": "6.0.0",
+  "name": "harmony-demo",
+  "version": "0.3.3",
+  "description": "环信 UIKit 5.x 鸿蒙端集成示例 Demo",
+  "dependencies": {}
+}

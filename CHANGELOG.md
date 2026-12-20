@@ -14,6 +14,12 @@
   - **开发者文档补全（纯文档，不变更版本号与业务源码）**：
     - 补全自包含中文 [README.md](./README.md)：涵盖分层边界、一期能力清单（含 3801 汉字通讯录 A–Z 分组与原生 `AlphabetIndexer`、微信风富媒体双进度）、9 张真机/模拟器实拍界面展示、环境与依赖要求、本地模块与 GitHub Release HAR 集成指南、5 分钟 ArkTS 快速上手、`Navigation` + `NavPathStack` 导航嵌入、事件监听与进度订阅及常见问题排障；
     - 新增自包含中文深度自定义指南 [docs/customization.md](./docs/customization.md)：涵盖五档 UI + 四档行为速查表、翡翠绿 `#0E8A78` 主题 Token、动作列表与自定义呈现器、`@BuilderParam` 局部插槽与整页替换、收发双方向位置地图卡片完整中间件与渲染器案例、`Op` 介入/意图改绑/流程编排/`pushPage` + `NavHandle`/`upsertUsers` 与 `EmKitPlugin` 插件开发及冲突治理。
+  - **内置 Demo 工程迁移与文档完善（纯工程整合，不变更 `@emkit/harmony` HAR 版本号 `0.3.5`）**：
+    - 将鸿蒙端完整示例工程迁移合并至仓库内 [`demo/`](./demo) 目录（排除 `.git`、`oh_modules`、`.hvigor`、`build`、`.env` 等构建与本地环境产物）；
+    - 调整 `demo/entry/oh-package.json5` 与 `demo/build-profile.json5` 中的本地依赖路径，指向仓库内 `../../emkit`（`../emkit`）与 `../../libs/chatsdk-5.2.0.har`；
+    - 更新根 `.gitignore`，补充忽略 `demo/oh_modules/`、`demo/entry/oh_modules/`、`demo/.hvigor/`、`demo/build/`、`demo/entry/build/`、`.env` 与 `.DS_Store`；
+    - 在 [README.md](./README.md) 中新增「运行本仓库 Demo 与配套 AppServer」章节，补充 `demo/` 构建、模拟器安装、`hdc rport tcp:3000 tcp:3000` 端口转发及配套服务端 [`server-demo`](https://github.com/Easemob-Community/server-demo) 的 3 步本地启动说明；
+    - **构建验证**：根仓库 `hvigorw assembleHar --no-daemon`（产出 `emkit.har`，确认不含 `demo` 文件）与 `demo/` 下 `ohpm install --all` + `hvigorw assembleHap --no-daemon` 均 `BUILD SUCCESSFUL`。
 
 ## [0.3.4] - 2026-12-20
 

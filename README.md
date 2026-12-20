@@ -16,6 +16,7 @@
 - [界面样式实拍展示](#界面样式实拍展示)
 - [环境与依赖要求](#环境与依赖要求)
 - [安装与集成方式](#安装与集成方式)
+- [运行本仓库 Demo 与配套 AppServer](#运行本仓库-demo-与配套-appserver)
 - [5 分钟快速上手](#5-分钟快速上手)
 - [导航与页面嵌入说明](#导航与页面嵌入说明)
 - [事件监听与宿主反馈](#事件监听与宿主反馈)
@@ -128,6 +129,66 @@
 ```
 
 > **提示**：如需自行构建发布用 HAR，可在仓库根目录执行 `hvigorw assembleHar`，产物位于 `emkit/build/default/outputs/default/emkit.har`。
+
+---
+
+## 运行本仓库 Demo 与配套 AppServer
+
+本仓库的 [`demo/`](./demo) 目录内置了完整的 HarmonyOS Stage 模型示例工程（包名 `io.emkit.harmony.demo`），直接通过本地相对路径依赖仓库内的 `../emkit` 源码模块与 `../libs/chatsdk-5.2.0.har`，完整演示了登录/注册、会话列表、单聊/群聊、富媒体收发双进度、通讯录 A–Z 分组、用户模糊搜索与自定义位置地图卡片等一期能力。
+
+### 1. 配套 AppServer（`server-demo`）说明与 3 步启动
+
+按照「UIKit 只与环信 SDK 通信，业务接口全部放在宿主层」的分层边界，`demo/` 中的登录鉴权、Token 签发与业务用户检索依赖配套服务端仓库：**[https://github.com/Easemob-Community/server-demo](https://github.com/Easemob-Community/server-demo)**。
+
+`server-demo` 提供的核心能力包括：
+- **账号注册与登录（`POST /api/register`、`POST /api/login`）**：校验业务账号密码并调用环信 REST API 签发/续期环信用户 Token 与业务会话 Token；
+- **个人资料管理（`GET/PATCH /api/me`）**：读取与修改当前登录用户的昵称与头像资料；
+- **用户模糊搜索（`GET /api/users/search`）**：供 Demo 覆盖 `Ops.contactSearchUser`，实现添加好友时的真模糊搜索；
+- **动态地图缩略图**：为位置消息提供静态/动态地图 PNG 预览图。
+
+**3 步本地启动 `server-demo`（需 Node.js >= 20）：**
+
+```bash
+# 第 1 步：克隆配套服务端仓库并安装依赖
+git clone https://github.com/Easemob-Community/server-demo.git
+cd server-demo
+npm install
+
+# 第 2 步：复制环境变量模板并填入环信应用凭证
+# （填写 EASEMOB_APP_KEY、EASEMOB_CLIENT_ID、EASEMOB_CLIENT_SECRET 与对应区域的 EASEMOB_REST_BASE）
+cp .env.example .env
+
+# 第 3 步：启动本地 AppServer（默认监听 http://127.0.0.1:3000）
+npm run dev
+```
+
+### 2. 编译 `demo/` 并安装到鸿蒙模拟器
+
+`demo/` 默认通过 `demo/entry/src/main/ets/easemobConfig.ets` 中的 `APP_KEY` 与 `SERVER_DEMO_BASE`（默认 `http://127.0.0.1:3000`）连接环信与本地 AppServer，如需对接自有应用请先按需修改 `APP_KEY`。
+
+#### 命令行编译（Hvigor + OHPM）
+
+```bash
+# 配置 DevEco Studio 命令行工具路径（macOS 默认路径示例）
+export DEVECO_SDK_HOME="/Applications/DevEco-Studio.app/Contents/sdk"
+export PATH="/Applications/DevEco-Studio.app/Contents/tools/hvigor/bin:/Applications/DevEco-Studio.app/Contents/tools/ohpm/bin:/Applications/DevEco-Studio.app/Contents/tools/node/bin:$PATH"
+
+# 进入 demo 目录安装依赖并构建 HAP
+cd demo
+ohpm install --all
+hvigorw assembleHap --no-daemon
+```
+
+> **说明**：命令行默认产出未签名包 `demo/entry/build/default/outputs/default/entry-default-unsigned.hap`。如需真机或模拟器安装运行，推荐使用 **DevEco Studio** 直接打开 `demo/` 目录，在 `File > Project Structure > Signing Configs` 中勾选 **Automatically generate signature** 完成自动签名后点击 **Run**，或在完成签名配置后通过命令行安装：
+
+```bash
+# 将本地 3000 端口反向转发至鸿蒙模拟器/设备，使设备内的 127.0.0.1:3000 指向宿主机 server-demo
+hdc rport tcp:3000 tcp:3000
+
+# 安装已签名的 HAP 包并启动 Demo
+hdc install demo/entry/build/default/outputs/default/entry-default-signed.hap
+hdc shell aa start -a EntryAbility -b io.emkit.harmony.demo
+```
 
 ---
 

@@ -6,3 +6,10 @@ oh_modules/
 local.properties
 BuildProfile.ets
 .test/
+.DS_Store
+.env
+demo/oh_modules/
+demo/entry/oh_modules/
+demo/.hvigor/
+demo/build/
+demo/entry/build/
