@@ -13,8 +13,19 @@ import { fileIo as fs } from '@kit.CoreFileKit';
 import { emKit } from '../core/EmKit';
 import { emKitSdk } from '../core/EmKitSdk';
 import {
+  EmAction,
+  ActionStyle,
+  ChatSlotContext,
+  MessageSlotContext,
+  ChatSlotRendererEntry,
+  MessageSlotRendererEntry,
+  MessageActionContext,
+  ReactionDetailRequest,
+} from '../core/Plugin';
+import {
   Ops,
   Intents,
+  SlotIds,
   FlowNames,
   EventNames,
   FeatureIds,
@@ -27,6 +38,9 @@ import {
   ChatInfoTapPayload,
   MessageLongPressPayload,
   MessageLoadHistoryInput,
+  MessageLoadPinnedInput,
+  MessageEditInput,
+  MessageReactionDetailInput,
   ConversationMarkReadInput,
   MessageSendInput,
   MessageSendVoiceFlowData,
@@ -238,34 +252,66 @@ export struct ChatPage {
   @State private _previewImageUri: string = '';
   @State private _previewVideoUri: string = '';
 
+  // 二期交互态：多选模式、定位高亮消息、编辑弹窗、表情回应成员详情弹窗
+  @State private _multiSelectActive: boolean = false;
+  @State private _selectedMsgIds: string[] = [];
+  @State private _highlightMsgId: string = '';
+  @State private _editingMsg: Message | null = null;
+  @State private _editDraftText: string = '';
+  @State private _savingEdit: boolean = false;
+  @State private _reactionDetailReq: ReactionDetailRequest | null = null;
+  @State private _reactionDetailUsers: string[] = [];
+  @State private _loadingReactionDetail: boolean = false;
+
   private _listScroller: Scroller = new Scroller();
   private _unsub: (() => void) | null = null;
   private _unsubUpload: (() => void) | null = null;
+  private _unsubMultiSelect: (() => void) | null = null;
+  private _unsubScroll: (() => void) | null = null;
+  private _unsubEdit: (() => void) | null = null;
+  private _unsubReactionDetail: (() => void) | null = null;
   private _voiceAnimTimer: number = -1;
   private _voiceStopTimer: number = -1;
 
-  /** 初始化聊天会话并拉取历史消息、清除未读数 */
+  /** 初始化聊天会话并拉取历史消息、置顶消息、清除未读数 */
   private _initChat(param: ChatPageParam): void {
     this._conversationId = param.conversationId;
     this._convType = param.type;
     this._title = (param.title !== undefined && param.title.length > 0) ? param.title : param.conversationId;
 
-    if (this._unsub !== null) {
-      this._unsub();
-    }
-    if (this._unsubUpload !== null) {
-      this._unsubUpload();
-    }
+    this._cleanupSubscriptions();
     // 订阅全附件发送上传实时进度，驱动图片/视频/文件/语音气泡上传态刷新
     this._unsubUpload = emKitSdk.subscribeUploadProgress((progressMap: Record<string, number>): void => {
       this._uploadProgress = progressMap;
     });
+    // 订阅多选模式与选中消息列表
+    this._unsubMultiSelect = emKit.subscribeMultiSelect((convId: string, selectedIds: string[]): void => {
+      this._multiSelectActive = convId.length > 0 && convId === this._conversationId;
+      this._selectedMsgIds = selectedIds;
+    });
+    // 订阅引用点击 / 置顶回跳滚动定位原消息请求
+    this._unsubScroll = emKit.subscribeScrollToMessage(this._conversationId, (targetMsgId: string): void => {
+      this._scrollToAndHighlight(targetMsgId);
+    });
+    // 订阅编辑消息弹窗请求
+    this._unsubEdit = emKit.subscribeEditMessageRequest((msg: Message): void => {
+      if (msg.conversationId === this._conversationId) {
+        this._editingMsg = msg;
+        this._editDraftText = msg.text ?? '';
+      }
+    });
+    // 订阅表情回应成员详情弹窗请求
+    this._unsubReactionDetail = emKit.subscribeReactionDetail((req: ReactionDetailRequest): void => {
+      this._openReactionDetail(req);
+    });
+
     this._unsub = emKitSdk.dataLayer.subscribeMessages(
       this._convType,
       this._conversationId,
       (items: Message[]): void => {
+        const prevLen = this._messages.length;
         this._messages = items;
-        if (items.length > 0) {
+        if (items.length > 0 && items.length >= prevLen) {
           setTimeout((): void => {
             this._listScroller.scrollToIndex(items.length - 1);
           }, 50);
@@ -280,6 +326,13 @@ export struct ChatPage {
     };
     emKit.run(Ops.messageLoadHistory, histIn).catch((): void => {});
 
+    // 拉取会话置顶消息列表以驱动顶部置顶横幅
+    const pinLoadIn: MessageLoadPinnedInput = {
+      conversationId: this._conversationId,
+      type: this._convType,
+    };
+    emKit.run(Ops.messageLoadPinned, pinLoadIn).catch((): void => {});
+
     const readIn: ConversationMarkReadInput = {
       conversationId: this._conversationId,
       type: this._convType,
@@ -287,8 +340,8 @@ export struct ChatPage {
     emKit.run(Ops.conversationMarkRead, readIn).catch((): void => {});
   }
 
-  aboutToDisappear(): void {
-    this._stopVoicePlayback();
+  /** 清理全部页面订阅句柄 */
+  private _cleanupSubscriptions(): void {
     if (this._unsub !== null) {
       this._unsub();
       this._unsub = null;
@@ -297,6 +350,176 @@ export struct ChatPage {
       this._unsubUpload();
       this._unsubUpload = null;
     }
+    if (this._unsubMultiSelect !== null) {
+      this._unsubMultiSelect();
+      this._unsubMultiSelect = null;
+    }
+    if (this._unsubScroll !== null) {
+      this._unsubScroll();
+      this._unsubScroll = null;
+    }
+    if (this._unsubEdit !== null) {
+      this._unsubEdit();
+      this._unsubEdit = null;
+    }
+    if (this._unsubReactionDetail !== null) {
+      this._unsubReactionDetail();
+      this._unsubReactionDetail = null;
+    }
+  }
+
+  aboutToDisappear(): void {
+    this._stopVoicePlayback();
+    this._cleanupSubscriptions();
+    if (this._multiSelectActive) {
+      emKit.exitMultiSelect();
+    }
+  }
+
+  /** 滚动定位到指定原消息并短暂高亮提示 */
+  private _scrollToAndHighlight(targetMsgId: string): void {
+    for (let i = 0; i < this._messages.length; i++) {
+      if (this._messages[i].messageId === targetMsgId || this._messages[i].localId === targetMsgId) {
+        this._listScroller.scrollToIndex(i, true);
+        this._highlightMsgId = targetMsgId;
+        setTimeout((): void => {
+          if (this._highlightMsgId === targetMsgId) {
+            this._highlightMsgId = '';
+          }
+        }, 1600);
+        return;
+      }
+    }
+    const fb: FeedbackPayload = { kind: 'info', messageKey: 'message_not_in_window' };
+    emKit.emitEvent(EventNames.feedback, fb as Object);
+  }
+
+  /** 提交已编辑文本消息（调用 Ops.messageEdit） */
+  private async _submitEditMessage(): Promise<void> {
+    const target = this._editingMsg;
+    const nextText = this._editDraftText.trim();
+    if (target === null || nextText.length === 0 || this._savingEdit) {
+      return;
+    }
+    this._savingEdit = true;
+    try {
+      const editIn: MessageEditInput = {
+        messageId: target.messageId,
+        text: nextText,
+      };
+      await emKit.run(Ops.messageEdit, editIn);
+      this._editingMsg = null;
+      this._editDraftText = '';
+      const fb: FeedbackPayload = { kind: 'info', messageKey: 'message_edited' };
+      emKit.emitEvent(EventNames.feedback, fb as Object);
+    } catch (_e) {
+      const fb: FeedbackPayload = { kind: 'error', messageKey: 'edit_failed' };
+      emKit.emitEvent(EventNames.feedback, fb as Object);
+    } finally {
+      this._savingEdit = false;
+    }
+  }
+
+  /** 打开表情回应成员详情弹窗并调用 Ops.messageReactionDetail */
+  private _openReactionDetail(req: ReactionDetailRequest): void {
+    this._reactionDetailReq = req;
+    this._reactionDetailUsers = [];
+    this._loadingReactionDetail = true;
+    const detailIn: MessageReactionDetailInput = {
+      messageId: req.messageId,
+      reaction: req.reaction,
+      limit: 50,
+    };
+    emKit.run(Ops.messageReactionDetail, detailIn)
+      .then((res): void => {
+        this._reactionDetailUsers = res.userIds;
+      })
+      .catch((): void => {
+        // 回退读取本地消息缓存上的 userList
+        const localMsg = emKitSdk.dataLayer.findMessageById(req.messageId);
+        if (localMsg !== undefined && localMsg.reactions !== undefined) {
+          for (let i = 0; i < localMsg.reactions.length; i++) {
+            if (localMsg.reactions[i].reaction === req.reaction) {
+              this._reactionDetailUsers = localMsg.reactions[i].userList.slice();
+              break;
+            }
+          }
+        }
+      })
+      .finally((): void => {
+        this._loadingReactionDetail = false;
+      });
+  }
+
+  /** 构造当前被长按消息的完整菜单动作列表（基础动作 + 全部插件上下文动作） */
+  private _buildLongPressActions(msg: Message): EmAction[] {
+    const list: EmAction[] = [];
+    // 基础动作：复制
+    list.push({
+      id: 'copy',
+      label: '复制',
+      icon: 'copy',
+      style: ActionStyle.Default,
+      perform: (): void => {
+        this._selectedMsg = null;
+        this._copyMessage(msg);
+      },
+    });
+    // 基础动作：撤回（仅己方消息）
+    if (msg.direction === MessageDirection.Send) {
+      list.push({
+        id: 'recall',
+        label: '撤回',
+        icon: 'recall',
+        style: ActionStyle.Default,
+        perform: (): void => {
+          this._selectedMsg = null;
+          this._confirmRecallMessage(msg);
+        },
+      });
+    }
+    // 汇总全部内置与外部插件提供的上下文动作（引用 / 编辑 / 置顶 / 转发 / 多选 / 举报 / 表情回应 / 翻译 / 话题）
+    const actCtx: MessageActionContext = {
+      message: msg,
+      conversationId: this._conversationId,
+      conversationType: this._convType,
+      closeMenu: (): void => {
+        this._selectedMsg = null;
+      },
+    };
+    const pluginActions = emKit.getMessageActions(actCtx);
+    for (let i = 0; i < pluginActions.length; i++) {
+      list.push(pluginActions[i]);
+    }
+    // 基础动作：删除
+    list.push({
+      id: 'delete',
+      label: '删除',
+      icon: 'delete',
+      style: ActionStyle.Destructive,
+      perform: (): void => {
+        this._selectedMsg = null;
+        this._confirmDeleteMessage(msg);
+      },
+    });
+    return list;
+  }
+
+  /** 构造聊天页级插槽上下文 */
+  private _chatSlotCtx(): ChatSlotContext {
+    return {
+      conversationId: this._conversationId,
+      conversationType: this._convType,
+    };
+  }
+
+  /** 构造消息级插槽上下文 */
+  private _msgSlotCtx(msg: Message): MessageSlotContext {
+    return {
+      conversationId: this._conversationId,
+      conversationType: this._convType,
+      message: msg,
+    };
   }
 
   /** 发送文本消息 */
@@ -1134,8 +1357,15 @@ export struct ChatPage {
     NavDestination() {
       Stack({ alignContent: Alignment.Center }) {
         Column() {
-          // 顶部横幅插槽
+          // 顶部横幅插槽（支持宿主 @BuilderParam 与多插件 SlotIds.chatBanner 有序叠加）
           this.bannerSlot()
+          ForEach(
+            emKit.getChatSlotRenderers(SlotIds.chatBanner),
+            (entry: ChatSlotRendererEntry) => {
+              entry.builder.builder(this._chatSlotCtx())
+            },
+            (entry: ChatSlotRendererEntry): string => entry.id
+          )
 
           // 消息列表区域
           List({ space: 12, scroller: this._listScroller }) {
@@ -1160,6 +1390,27 @@ export struct ChatPage {
                   this.bubbleTopSlot(msg)
 
                   Row({ space: 8 }) {
+                    // 多选模式下在每条消息左侧展示圆形复选框
+                    if (this._multiSelectActive) {
+                      Stack({ alignContent: Alignment.Center }) {
+                        Text(this._selectedMsgIds.indexOf(msg.messageId) >= 0 ? '✓' : '')
+                          .fontSize(12)
+                          .fontWeight(FontWeight.Bold)
+                          .fontColor(EmColors.surface)
+                      }
+                      .width(22)
+                      .height(22)
+                      .borderRadius(11)
+                      .margin({ top: 8 })
+                      .backgroundColor(
+                        this._selectedMsgIds.indexOf(msg.messageId) >= 0 ? EmColors.brand : EmColors.surface
+                      )
+                      .border({
+                        width: 1.5,
+                        color: this._selectedMsgIds.indexOf(msg.messageId) >= 0 ? EmColors.brand : EmColors.line,
+                      })
+                    }
+
                     // 接收方：左侧彩色圆角头像
                     if (msg.direction === MessageDirection.Receive) {
                       Stack() {
@@ -1174,26 +1425,36 @@ export struct ChatPage {
                       .backgroundColor(emAvatarColor(this._avatarUserId(msg)))
                     }
 
-                    // 发送方：左侧占位 + 状态指示
+                    // 发送方：左侧占位 + 状态指示 + SlotIds.messageStatus 多插件叠加
                     if (msg.direction === MessageDirection.Send) {
                       Blank()
-                      if (this._statusLabel(msg.status).length > 0) {
-                        Text(this._statusLabel(msg.status))
-                          .fontSize(11)
-                          .fontColor(msg.status === MessageStatus.Failed ? EmColors.danger : EmColors.muted)
-                          .padding({ right: 2 })
-                          .onClick(() => {
-                            if (msg.status === MessageStatus.Failed) {
-                              const resendIn: MessageResendInput = { messageId: msg.messageId };
-                              emKit.run(Ops.messageResend, resendIn).catch((): void => {});
-                            }
-                          })
+                      Row({ space: 2 }) {
+                        ForEach(
+                          emKit.getMessageSlotRenderers(SlotIds.messageStatus),
+                          (entry: MessageSlotRendererEntry) => {
+                            entry.builder.builder(this._msgSlotCtx(msg))
+                          },
+                          (entry: MessageSlotRendererEntry): string => entry.id
+                        )
+                        if (this._statusLabel(msg.status).length > 0) {
+                          Text(this._statusLabel(msg.status))
+                            .fontSize(11)
+                            .fontColor(msg.status === MessageStatus.Failed ? EmColors.danger : EmColors.muted)
+                            .padding({ right: 2 })
+                            .onClick(() => {
+                              if (msg.status === MessageStatus.Failed) {
+                                const resendIn: MessageResendInput = { messageId: msg.messageId };
+                                emKit.run(Ops.messageResend, resendIn).catch((): void => {});
+                              }
+                            })
+                        }
+                        this.messageStatusSlot(msg)
                       }
-                      this.messageStatusSlot(msg)
+                      .alignItems(VerticalAlign.Center)
                     }
 
-                    // 消息内容区（群聊接收方显示发送者昵称/ID + 对应类型气泡）
-                    Column({ space: 3 }) {
+                    // 消息内容区（群聊接收方显示发送者昵称/ID + 气泡顶插槽 + 气泡内容 + 气泡底多插件插槽）
+                    Column({ space: 4 }) {
                       if (msg.direction === MessageDirection.Receive && this._convType === ConversationType.Group) {
                         Text(msg.from)
                           .fontSize(11)
@@ -1201,7 +1462,36 @@ export struct ChatPage {
                           .padding({ left: 2 })
                       }
 
+                      // 气泡上方插槽（如引用回复块）
+                      ForEach(
+                        emKit.getMessageSlotRenderers(SlotIds.messageBubbleTop),
+                        (entry: MessageSlotRendererEntry) => {
+                          entry.builder.builder(this._msgSlotCtx(msg))
+                        },
+                        (entry: MessageSlotRendererEntry): string => entry.id
+                      )
+
                       this._messageBubbleContent(msg)
+
+                      // 接收方若已编辑，在气泡下方紧凑显示已编辑标注
+                      if (msg.direction === MessageDirection.Receive) {
+                        ForEach(
+                          emKit.getMessageSlotRenderers(SlotIds.messageStatus),
+                          (entry: MessageSlotRendererEntry) => {
+                            entry.builder.builder(this._msgSlotCtx(msg))
+                          },
+                          (entry: MessageSlotRendererEntry): string => entry.id
+                        )
+                      }
+
+                      // 气泡下方插槽（多插件有序叠加：表情回应胶囊 / 群话题入口条 / 译文卡片等）
+                      ForEach(
+                        emKit.getMessageSlotRenderers(SlotIds.messageBubbleBottom),
+                        (entry: MessageSlotRendererEntry) => {
+                          entry.builder.builder(this._msgSlotCtx(msg))
+                        },
+                        (entry: MessageSlotRendererEntry): string => entry.id
+                      )
                     }
                     .alignItems(
                       msg.direction === MessageDirection.Send ? HorizontalAlign.End : HorizontalAlign.Start
@@ -1233,9 +1523,21 @@ export struct ChatPage {
                   this.bubbleBottomSlot(msg)
                 }
                 .width('100%')
-                .padding({ left: 12, right: 12 })
+                .padding({ left: 12, right: 12, top: 2, bottom: 2 })
+                .backgroundColor(
+                  (this._highlightMsgId.length > 0 &&
+                    (msg.messageId === this._highlightMsgId || msg.localId === this._highlightMsgId))
+                    ? EmColors.brandSoft
+                    : Color.Transparent
+                )
+                .borderRadius(10)
+                .onClick(() => {
+                  if (this._multiSelectActive) {
+                    emKit.toggleSelectMessage(this._conversationId, msg.messageId);
+                  }
+                })
               }
-            }, (msg: Message): string => getMessageKey(msg))
+            }, (msg: Message): string => getMessageKey(msg) + '_' + String(msg.editedAt ?? 0) + '_' + String(msg.reactions?.length ?? 0) + '_' + (msg.translation?.translatedText ?? '') + '_' + (msg.threadInfo?.threadId ?? ''))
           }
           .width('100%')
           .layoutWeight(1)
@@ -1246,12 +1548,20 @@ export struct ChatPage {
             this._showEmojiPanel = false;
           })
 
-          // 输入框上方插槽
+          // 输入框上方插槽（支持宿主 @BuilderParam 与多插件 SlotIds.composerTop，如引用预览条）
           this.composerTopSlot()
+          ForEach(
+            emKit.getChatSlotRenderers(SlotIds.composerTop),
+            (entry: ChatSlotRendererEntry) => {
+              entry.builder.builder(this._chatSlotCtx())
+            },
+            (entry: ChatSlotRendererEntry): string => entry.id
+          )
 
           Divider().color(EmColors.line)
 
-          // 底部输入栏：语音 | 多行输入框/按住说话 | 表情 | + 或 发送（统一按钮尺寸 + VerticalAlign.Bottom 底对齐）
+          // 非多选模式下展示常规底部输入栏
+          if (!this._multiSelectActive) {
           Row({ space: 8 }) {
             // 左侧语音切换按钮（与表情、加号统一 36×36 尺寸与 18vp 图标字号）
             Button(this._voiceMode ? '⌨' : '🎙')
@@ -1361,9 +1671,17 @@ export struct ChatPage {
           .alignItems(VerticalAlign.Bottom)
           .padding({ left: 10, right: 10, top: 8, bottom: 8 })
           .backgroundColor(EmColors.surface)
+          }
 
-          // 输入框下方插槽
+          // 输入框下方插槽（支持宿主 @BuilderParam 与多插件 SlotIds.composerBottom，如多选操作栏）
           this.composerBottomSlot()
+          ForEach(
+            emKit.getChatSlotRenderers(SlotIds.composerBottom),
+            (entry: ChatSlotRendererEntry) => {
+              entry.builder.builder(this._chatSlotCtx())
+            },
+            (entry: ChatSlotRendererEntry): string => entry.id
+          )
 
           // 快捷表情面板
           if (this._showEmojiPanel) {
@@ -1403,7 +1721,7 @@ export struct ChatPage {
         .width('100%')
         .height('100%')
 
-        // 长按消息弹出的操作菜单弹窗（复制 / 撤回 / 删除 / 翻译）
+        // 长按消息弹出的操作菜单弹窗（顶部支持插件快捷表情栏 + 动态汇总基础与全部二期插件动作）
         if (this._selectedMsg !== null) {
           Stack({ alignContent: Alignment.Center }) {
             Column()
@@ -1415,72 +1733,57 @@ export struct ChatPage {
               })
 
             Column({ space: 0 }) {
-              Text('消息操作')
-                .fontSize(13)
-                .fontColor(EmColors.muted)
-                .padding({ top: 12, bottom: 10 })
-
-              Divider().color(EmColors.line)
-
-              Button('复制')
+              // 若已安装表情回应插件（emkit_reaction），在长按菜单顶部渲染快捷表情栏
+              if (emKit.getQuickReactionBar() !== null) {
+                Column() {
+                  emKit.getQuickReactionBar()!.builder(this._msgSlotCtx(this._selectedMsg))
+                }
                 .width('100%')
-                .height(46)
-                .fontSize(15)
-                .fontColor(EmColors.ink)
-                .backgroundColor(EmColors.surface)
+                .padding({ left: 10, right: 10, top: 10, bottom: 8 })
                 .onClick(() => {
-                  const m = this._selectedMsg;
                   this._selectedMsg = null;
-                  if (m !== null) {
-                    this._copyMessage(m);
-                  }
                 })
-
-              if (this._selectedMsg.direction === MessageDirection.Send) {
                 Divider().color(EmColors.line)
-                Button('撤回')
-                  .width('100%')
-                  .height(46)
-                  .fontSize(15)
-                  .fontColor(EmColors.ink)
-                  .backgroundColor(EmColors.surface)
-                  .onClick(() => {
-                    const m = this._selectedMsg;
-                    this._selectedMsg = null;
-                    if (m !== null) {
-                      this._confirmRecallMessage(m);
-                    }
-                  })
               }
 
-              Divider().color(EmColors.line)
-
-              Button('翻译')
-                .width('100%')
-                .height(46)
-                .fontSize(15)
-                .fontColor(EmColors.brand)
-                .backgroundColor(EmColors.surface)
-                .onClick(() => {
-                  this._selectedMsg = null;
-                  this._triggerTranslateUnavailable();
-                })
+              Text('消息操作')
+                .fontSize(12.5)
+                .fontColor(EmColors.muted)
+                .padding({ top: 10, bottom: 8 })
 
               Divider().color(EmColors.line)
 
-              Button('删除')
-                .width('100%')
-                .height(46)
-                .fontSize(15)
-                .fontColor(EmColors.danger)
-                .backgroundColor(EmColors.surface)
-                .onClick(() => {
-                  const m = this._selectedMsg;
-                  this._selectedMsg = null;
-                  if (m !== null) {
-                    this._confirmDeleteMessage(m);
-                  }
-                })
+              // 3 列网格呈现全部动作，避免二期菜单项增多后超出屏幕高度
+              Grid() {
+                ForEach(
+                  this._buildLongPressActions(this._selectedMsg),
+                  (act: EmAction) => {
+                    GridItem() {
+                      Button(act.label)
+                        .width('100%')
+                        .height(42)
+                        .fontSize(13.5)
+                        .fontWeight(FontWeight.Medium)
+                        .fontColor(
+                          act.style === ActionStyle.Destructive
+                            ? EmColors.danger
+                            : (act.style === ActionStyle.Primary ? EmColors.brand : EmColors.ink)
+                        )
+                        .backgroundColor(EmColors.bg)
+                        .borderRadius(10)
+                        .onClick(() => {
+                          act.perform();
+                        })
+                    }
+                  },
+                  (act: EmAction): string => act.id
+                )
+              }
+              .columnsTemplate('1fr 1fr 1fr')
+              .columnsGap(8)
+              .rowsGap(8)
+              .width('100%')
+              .padding({ left: 12, right: 12, top: 10, bottom: 12 })
 
               Divider().strokeWidth(6).color(EmColors.bg)
 
@@ -1494,10 +1797,157 @@ export struct ChatPage {
                   this._selectedMsg = null;
                 })
             }
-            .width('78%')
+            .width('86%')
             .backgroundColor(EmColors.surface)
             .borderRadius(16)
             .clip(true)
+          }
+          .width('100%')
+          .height('100%')
+        }
+
+        // 编辑己方文本消息弹窗（由 builtin.edit 触发）
+        if (this._editingMsg !== null) {
+          Stack({ alignContent: Alignment.Center }) {
+            Column()
+              .width('100%')
+              .height('100%')
+              .backgroundColor('#55000000')
+              .onClick(() => {
+                if (!this._savingEdit) {
+                  this._editingMsg = null;
+                }
+              })
+
+            Column({ space: 12 }) {
+              Text('编辑消息')
+                .fontSize(16)
+                .fontWeight(FontWeight.Bold)
+                .fontColor(EmColors.ink)
+                .width('100%')
+
+              TextArea({ placeholder: '输入修改后的文本内容…', text: this._editDraftText })
+                .width('100%')
+                .height(100)
+                .fontSize(14.5)
+                .fontColor(EmColors.ink)
+                .backgroundColor(EmColors.bg)
+                .borderRadius(10)
+                .padding(10)
+                .onChange((v: string) => {
+                  this._editDraftText = v;
+                })
+
+              Row({ space: 10 }) {
+                Button('取消')
+                  .layoutWeight(1)
+                  .height(40)
+                  .fontSize(14)
+                  .fontColor(EmColors.muted)
+                  .backgroundColor(EmColors.bg)
+                  .borderRadius(10)
+                  .enabled(!this._savingEdit)
+                  .onClick(() => {
+                    this._editingMsg = null;
+                  })
+
+                Button(this._savingEdit ? '保存中…' : '保存修改')
+                  .layoutWeight(1)
+                  .height(40)
+                  .fontSize(14)
+                  .fontWeight(FontWeight.Medium)
+                  .fontColor(EmColors.surface)
+                  .backgroundColor(EmColors.brand)
+                  .borderRadius(10)
+                  .enabled(!this._savingEdit && this._editDraftText.trim().length > 0)
+                  .onClick(() => {
+                    this._submitEditMessage();
+                  })
+              }
+              .width('100%')
+            }
+            .width('84%')
+            .padding(18)
+            .backgroundColor(EmColors.surface)
+            .borderRadius(16)
+          }
+          .width('100%')
+          .height('100%')
+        }
+
+        // 表情回应成员详情弹窗（由 emkit_reaction 插件触发）
+        if (this._reactionDetailReq !== null) {
+          Stack({ alignContent: Alignment.Center }) {
+            Column()
+              .width('100%')
+              .height('100%')
+              .backgroundColor('#55000000')
+              .onClick(() => {
+                this._reactionDetailReq = null;
+              })
+
+            Column({ space: 10 }) {
+              Row() {
+                Text(this._reactionDetailReq.reaction + ' 回应成员')
+                  .fontSize(16)
+                  .fontWeight(FontWeight.Bold)
+                  .fontColor(EmColors.ink)
+                Blank()
+                Text('✕')
+                  .fontSize(16)
+                  .fontColor(EmColors.muted)
+                  .padding(4)
+                  .onClick(() => {
+                    this._reactionDetailReq = null;
+                  })
+              }
+              .width('100%')
+
+              Divider().color(EmColors.line)
+
+              if (this._loadingReactionDetail) {
+                Text('加载回应成员中…')
+                  .fontSize(13.5)
+                  .fontColor(EmColors.muted)
+                  .padding({ top: 16, bottom: 16 })
+              } else if (this._reactionDetailUsers.length === 0) {
+                Text('暂无成员记录')
+                  .fontSize(13.5)
+                  .fontColor(EmColors.muted)
+                  .padding({ top: 16, bottom: 16 })
+              } else {
+                List({ space: 8 }) {
+                  ForEach(this._reactionDetailUsers, (uid: string) => {
+                    ListItem() {
+                      Row({ space: 10 }) {
+                        Stack({ alignContent: Alignment.Center }) {
+                          Text(emAvatarInitial(uid))
+                            .fontSize(12)
+                            .fontWeight(FontWeight.Bold)
+                            .fontColor(EmColors.surface)
+                        }
+                        .width(30)
+                        .height(30)
+                        .borderRadius(8)
+                        .backgroundColor(emAvatarColor(uid))
+
+                        Text(uid)
+                          .fontSize(14)
+                          .fontColor(EmColors.ink)
+                      }
+                      .width('100%')
+                      .padding({ top: 4, bottom: 4 })
+                    }
+                  }, (uid: string): string => uid)
+                }
+                .width('100%')
+                .constraintSize({ maxHeight: 220 })
+              }
+            }
+            .width('80%')
+            .padding(16)
+            .backgroundColor(EmColors.surface)
+            .borderRadius(16)
           }
           .width('100%')
           .height('100%')

@@ -1,5 +1,33 @@
 # 变更日志 (CHANGELOG)
 
+## [0.4.0] - 2026-12-20
+
+- **修改人**：鸿蒙端二期全量实现工程师（Antigravity）
+- **修改时间**：2026-12-20
+- **修改版本**：`0.4.0`
+- **版本说明**：完成环信 UIKit 5.x 鸿蒙端第二阶段全量实现（对齐 `Catalog.ets` `v0.2.0` 契约与 Web 标杆端架构，严格遵循 ArkTS 静态类型无 `any`），包含 18 个二期 Op、多插件有序叠加 `SlotIds` 引擎、5 个 Kit 内置插件、4 个内置二期页面、3 个独立外部插件 HAR 模块及 Demo 完整接入。
+- **变更内容**：
+  - **核心层与插件扩展点升级（`Plugin.ets`、`EmKit.ets`、`HarmonyNavAdapter.ets`、`EmKitPageBuilder.ets`、`DataLayer.ets`）**：
+    - `EmKit` 升级 `VERSION` 至 `0.4.0`，新增多渲染器插槽注册表（`registerChatSlotRenderer` / `registerMessageSlotRenderer` / `registerConversationSlotRenderer`），确保同一 `SlotIds` 上多插件 `@Builder` 按 `order` 升序有序叠加渲染不互相覆盖；
+    - 新增 `registerPageBuilder` / `getPageBuilder` 动态页面构建器注册表，支持独立外部插件 HAR 无反向依赖接入 `EmKitPageBuilder`；
+    - 新增 `registerMessageActionProvider`、`registerGroupDetailActionProvider`、`registerQuickReactionBar` 与聊天页二期 UI 协作总线（引用草稿、多选模式、编辑请求、滚动定位原消息、回应成员详情弹窗）；
+    - `DataLayer` 新增置顶消息表、译文缓存、群话题表及编辑/回应幂等更新方法，并在局部更新时保留已缓存二期字段。
+  - **SDK 5.2.0 适配与 18 个二期默认 Op（`EmKitSdk.ets`）**：
+    - `sdkMsgToKit` / `kitMsgToSdkSend` 支持 `ContentType.COMBINE`（`MessageType.Combine`）、`ext['msgQuote']` 解析、`operationCount`/`operationTime` 编辑态、`getPinnedInfo()` 置顶态、`getReactions()` 回应列表及 `TextMessageBody.getTranslations()` 译文；
+    - 挂载 `onMessageContentChanged`、`onMessagePinChanged`、`onReactionChanged` 回调幂等更新 `DataLayer` 并派发 `EventNames.messageEdited` / `messagePinnedChanged` / `messageReactionChanged`；
+    - 注册并实现全部 18 个二期默认 Op：`message.edit`、`message.pin`/`unpin`/`loadPinned`、`message.forward`/`forwardCombine`/`downloadCombine`、`message.report`（SDK 5.2.0 缺失，提供优雅降级与宿主 `override` 支持）、`message.reactionAdd`/`reactionRemove`/`reactionList`/`reactionDetail`、`message.translate`、`thread.create`/`loadList`/`fetchDetail`/`updateName`/`leave`/`destroy`（SDK 5.2.0 缺失 `ChatThreadManager`，基于 `DataLayer` 提供优雅降级并支持宿主 `override`）。
+  - **5 个 Kit 内置插件与 4 个内置二期页面（`Phase2BuiltinPlugins.ets`、`PinnedMessagesPage.ets`、`CombineDetailPage.ets`、`ForwardTargetPage.ets`、`ReportMessagePage.ets`、`ChatPage.ets`、`GroupDetailPage.ets`）**：
+    - 默认加载 `builtin.quote`、`builtin.edit`、`builtin.pin`、`builtin.forward`、`builtin.report`（均支持宿主 `replaces` 替换）；
+    - `ChatPage` 全面升级支持 6 个 `SlotIds` 多插件有序叠加、多选复选框与底部工具栏、引用点击/置顶回跳高亮定位、编辑弹窗、表情回应成员详情弹窗与长按 3 列动态动作菜单；
+    - `GroupDetailPage` 支持插件注入扩展入口（如「群话题」）。
+  - **3 个独立外部插件 HAR 模块（仅依赖 `@emkit/harmony`）**：
+    - `emkit_reaction/`（`@emkit/harmony-reaction`，`id: 'plugin.reaction'`）：长按菜单快捷表情栏 + 气泡下方回应胶囊（计数/高亮/点击切换）+ 回应成员详情弹窗；
+    - `emkit_thread/`（`@emkit/harmony-thread`，`id: 'plugin.thread'`）：群消息话题入口条 + 群详情「群话题」入口 + `ThreadListPage` + `ThreadChatPage`；
+    - `emkit_translate/`（`@emkit/harmony-translate`，`id: 'plugin.translate'`）：支持 `translateProvider` 与 `fallbackProvider`（默认走环信 SDK，未开通时优雅提示）+ 气泡下方译文卡片（含收起按钮）。
+  - **Demo 完整接入与构建验证**：
+    - `demo/` 接入并显式注入 3 个外部插件 HAR（翻译插件优先走 SDK，未开通时回退示例译文方便演示）；
+    - 根目录 `hvigorw assembleHar --no-daemon`（产出 `emkit` 与 3 个插件 HAR）以及 `demo/` 下 `ohpm install --all && hvigorw assembleHap --no-daemon` 均零报错通过。
+
 ## [0.3.5] - 2026-12-20
 
 - **修改人**：鸿蒙端截图核验工程师（Antigravity）

@@ -46,6 +46,9 @@ import {
   ChatPageParam,
   GroupPageParam,
 } from '@emkit/harmony';
+import { createReactionPlugin } from '@emkit/harmony-reaction';
+import { createThreadPlugin } from '@emkit/harmony-thread';
+import { createTranslatePlugin } from '@emkit/harmony-translate';
 import {
   registerDemoAccount,
   fetchDemoToken,
@@ -177,6 +180,18 @@ struct Index {
         return resp.token;
       },
       navAdapter: navAdapter,
+      // 显式注入 3 个独立外部插件 HAR（表情回应 / 群话题 / 翻译；翻译优先走环信 SDK，未开通时回退示例译文方便演示）
+      plugins: [
+        createReactionPlugin(),
+        createThreadPlugin(),
+        createTranslatePlugin({
+          targetLanguage: 'zh-Hans',
+          fallbackProvider: async (msg: Message, targetLang: string): Promise<string> => {
+            const raw = msg.text ?? '';
+            return '[示例译文 · ' + targetLang + '] ' + raw;
+          },
+        }),
+      ],
       onSetup: (): void => {
         // 覆盖 contact.searchUser：接入 server-demo /api/users/search 真模糊搜索
         emKit.override(
@@ -380,11 +395,29 @@ struct Index {
       }
     });
 
-    // 监听 kit 反馈事件（如复制成功、撤回失败等）
+    // 监听 kit 反馈事件（如复制成功、撤回失败、置顶/编辑/转发/举报/翻译提示等）
     emKit.onEvent(EventNames.feedback, (payload: Object): void => {
       const p = payload as FeedbackPayload;
       if (p.kind === 'copied') {
         self._showHint('已复制到剪贴板');
+      } else if (p.messageKey === 'pinned') {
+        self._showHint('消息已置顶');
+      } else if (p.messageKey === 'unpinned') {
+        self._showHint('已取消置顶');
+      } else if (p.messageKey === 'message_edited') {
+        self._showHint('消息已编辑');
+      } else if (p.messageKey === 'forward_success') {
+        self._showHint('消息转发成功');
+      } else if (p.messageKey === 'report_submitted') {
+        self._showHint('举报已提交，感谢反馈');
+      } else if (p.messageKey === 'batch_deleted') {
+        self._showHint('已批量删除选中消息');
+      } else if (p.messageKey === 'thread_left') {
+        self._showHint('已退出该话题');
+      } else if (p.messageKey === 'translate_unavailable') {
+        self._showHint('当前应用未开通翻译服务，可配置 translateProvider 接入自定义翻译');
+      } else if (p.messageKey === 'message_not_in_window') {
+        self._showHint('原消息不在当前已加载窗口中');
       } else if (p.kind === 'error') {
         self._showHint(p.messageKey === 'recall_failed' ? '撤回失败（可能已超过可撤回时限）' : '操作失败');
       } else if (p.kind === 'voice') {

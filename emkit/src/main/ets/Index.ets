@@ -1,4 +1,4 @@
-// @emkit/harmony 公开 API 入口（v0.3.4 通讯录中文 A–Z 字母分组与侧滑索引版）
+// @emkit/harmony 公开 API 入口（v0.4.0 二期能力全量版：引用/编辑/置顶/转发多选/举报 + 插件扩展点体系）
 
 // 主题与视觉工具
 export { EmColors, emAvatarColor, emAvatarInitial, emFormatTime, emFormatMessageTime } from './theme/EmTheme';
@@ -24,6 +24,17 @@ export {
   AfterReceiveMiddleware,
   MessageSummaryRenderer,
   KitEventListener,
+  ChatSlotContext,
+  MessageSlotContext,
+  ConversationSlotContext,
+  ChatSlotRendererEntry,
+  MessageSlotRendererEntry,
+  ConversationSlotRendererEntry,
+  MessageActionContext,
+  MessageActionProvider,
+  GroupDetailActionContext,
+  GroupDetailActionProvider,
+  ReactionDetailRequest,
   EmKitPluginApi,
   EmKitPlugin,
 } from './core/Plugin';
@@ -36,6 +47,14 @@ export {
   createBuiltinMediaPlugin,
   createBuiltinVoicePlugin,
 } from './plugins/BuiltinPlugins';
+export {
+  createPhase2BuiltinPlugins,
+  createBuiltinQuotePlugin,
+  createBuiltinEditPlugin,
+  createBuiltinPinPlugin,
+  createBuiltinForwardPlugin,
+  createBuiltinReportPlugin,
+} from './plugins/Phase2BuiltinPlugins';
 
 // 导航适配层
 export { HarmonyNavAdapter } from './adapter/HarmonyNavAdapter';
@@ -49,10 +68,22 @@ export {
   ContactRequestListListener,
   GroupListListener,
   GroupMemberListListener,
+  PinnedMessageListListener,
+  ThreadListListener,
 } from './data/DataLayer';
 
-// 一期 ArkUI 页面与路由构建器
-export { ChatPageParam, GroupPageParam, UserProfileDirectParam } from './pages/PageParams';
+// 一期与二期 ArkUI 页面与路由构建器
+export {
+  ChatPageParam,
+  GroupPageParam,
+  UserProfileDirectParam,
+  PinnedMessagesPageParam,
+  CombineDetailPageParam,
+  ForwardTargetPageParam,
+  ReportMessagePageParam,
+  ThreadListPageParam,
+  ThreadChatPageParam,
+} from './pages/PageParams';
 export { ComposerPlusPanel } from './pages/ComposerPlusPanel';
 export { ConversationListPage } from './pages/ConversationListPage';
 export { ChatPage, ChatPageBuilder } from './pages/ChatPage';
@@ -73,6 +104,10 @@ export { GroupDetailPage, GroupDetailPageBuilder } from './pages/GroupDetailPage
 export { GroupMemberListPage, GroupMemberListPageBuilder } from './pages/GroupMemberListPage';
 export { GroupInfoFormPage, GroupInfoFormPageBuilder } from './pages/GroupInfoFormPage';
 export { NewChatPage, NewChatPageBuilder } from './pages/NewChatPage';
+export { PinnedMessagesPage, PinnedMessagesPageBuilder } from './pages/PinnedMessagesPage';
+export { CombineDetailPage, CombineDetailPageBuilder } from './pages/CombineDetailPage';
+export { ForwardTargetPage, ForwardTargetPageBuilder } from './pages/ForwardTargetPage';
+export { ReportMessagePage, ReportMessagePageBuilder } from './pages/ReportMessagePage';
 export { EmKitPageBuilder, ADD_CONTACT_PAGE_NAME } from './pages/EmKitPageBuilder';
 
 // Spike 兼容导出（保留供 T1–T10 回归用例使用）
@@ -104,6 +139,13 @@ export {
   Attachment,
   MediaFile,
   UserCard,
+  CombineBody,
+  QuoteRef,
+  ReactionItem,
+  PinnedMessageInfo,
+  ChatThreadInfo,
+  TranslationResult,
+  ForwardTarget,
   AuthLoginInput,
   ConversationLoadListInput,
   ConversationLoadListOutput,
@@ -123,6 +165,37 @@ export {
   MessageSendReadAckInput,
   MessageDownloadAttachmentInput,
   MessageDownloadAttachmentOutput,
+  MessageEditInput,
+  MessageEditOutput,
+  MessagePinInput,
+  MessagePinOutput,
+  MessageUnpinInput,
+  MessageLoadPinnedInput,
+  MessageLoadPinnedOutput,
+  MessageForwardInput,
+  MessageForwardOutput,
+  MessageForwardCombineInput,
+  MessageForwardCombineOutput,
+  MessageDownloadCombineInput,
+  MessageDownloadCombineOutput,
+  MessageReportInput,
+  MessageReactionAddInput,
+  MessageReactionRemoveInput,
+  MessageReactionListInput,
+  MessageReactionListOutput,
+  MessageReactionDetailInput,
+  MessageReactionDetailOutput,
+  MessageTranslateInput,
+  MessageTranslateOutput,
+  ThreadCreateInput,
+  ThreadCreateOutput,
+  ThreadLoadListInput,
+  ThreadLoadListOutput,
+  ThreadFetchDetailInput,
+  ThreadFetchDetailOutput,
+  ThreadUpdateNameInput,
+  ThreadLeaveInput,
+  ThreadDestroyInput,
   ContactLoadListOutput,
   ContactSearchUserInput,
   ContactSearchUserOutput,
@@ -196,6 +269,15 @@ export {
   MessageSendVoiceFlowData,
   MessageRecallFlowInput,
   MessageRecallFlowData,
+  MessageForwardFlowInput,
+  MessageForwardFlowData,
+  MessageForwardCombineFlowInput,
+  MessageForwardCombineFlowData,
+  MessageReportFlowInput,
+  MessageReportFlowData,
+  ThreadCreateFlowInput,
+  ThreadCreateFlowData,
+  ThreadCreateFlowOutput,
   ConversationTapPayload,
   ConversationLongPressPayload,
   ContactTapPayload,
@@ -212,6 +294,11 @@ export {
   GroupDetailMembersTapPayload,
   ComposerPlusActionPayload,
   NewChatContactTapPayload,
+  MessageQuoteTapPayload,
+  MessageCombineTapPayload,
+  MessageThreadTapPayload,
+  ChatPinnedBannerTapPayload,
+  GroupDetailThreadsTapPayload,
   FlowCompletedPayload,
   FlowCancelledPayload,
   FlowFailedPayload,
@@ -222,6 +309,10 @@ export {
   PermissionDeniedPayload,
   FeedbackPayload,
   ConnectionChangedPayload,
+  MessageEditedPayload,
+  MessagePinnedChangedPayload,
+  MessageReactionChangedPayload,
+  ThreadChangedPayload,
   Ops,
   Intents as CatalogIntents,
   PageIds,
@@ -249,6 +340,10 @@ export {
   MessageSendCardFlowSteps,
   MessageSendVoiceFlowSteps,
   MessageRecallFlowSteps,
+  MessageForwardFlowSteps,
+  MessageForwardCombineFlowSteps,
+  MessageReportFlowSteps,
+  ThreadCreateFlowSteps,
   ComposerPlusActions,
   MessageLongPressActions,
   ConversationLongPressActions,

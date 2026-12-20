@@ -1,0 +1,11 @@
+{
+  "module": {
+    "name": "emkit_thread",
+    "type": "har",
+    "deviceTypes": [
+      "default",
+      "tablet",
+      "2in1"
+    ]
+  }
+}

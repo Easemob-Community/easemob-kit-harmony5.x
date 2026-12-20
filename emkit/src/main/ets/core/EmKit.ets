@@ -16,15 +16,28 @@ import {
   KitEventListener,
   EmKitPlugin,
   EmKitPluginApi,
+  ChatSlotContext,
+  MessageSlotContext,
+  ConversationSlotContext,
+  ChatSlotRendererEntry,
+  MessageSlotRendererEntry,
+  ConversationSlotRendererEntry,
+  MessageActionContext,
+  MessageActionProvider,
+  GroupDetailActionContext,
+  GroupDetailActionProvider,
+  ReactionDetailRequest,
 } from './Plugin';
 import {
   EventNames,
+  ActionListIds,
   FlowCompletedPayload,
   FlowCancelledPayload,
   FlowFailedPayload,
   OpStartedPayload,
   OpFinishedPayload,
   Message,
+  QuoteRef,
 } from '../catalog/Catalog';
 
 /** 内部泛型函数占位类型（兼容 void 参数/返回值） */
@@ -118,14 +131,78 @@ class PluginApiProxy implements EmKitPluginApi {
     this._kit.registerPageId(pageId);
   }
 
+  registerPageBuilder(pageId: string, builder: WrappedBuilder<[Object]>): void {
+    this._kit.claimOwnership('pageBuilder', pageId, this._plugin);
+    this._kit.registerPageBuilder(pageId, builder);
+  }
+
   registerMessageRenderer(messageType: string, renderer: MessageSummaryRenderer): void {
     this._kit.claimOwnership('messageRenderer', messageType, this._plugin);
     this._kit.registerMessageRenderer(messageType, renderer);
   }
 
+  registerMessageBubbleRenderer(messageType: string, builder: WrappedBuilder<[Message]>): void {
+    this._kit.claimOwnership('messageBubbleRenderer', messageType, this._plugin);
+    this._kit.registerMessageBubbleRenderer(messageType, builder);
+  }
+
+  registerChatSlot(
+    slotId: string,
+    id: string,
+    builder: WrappedBuilder<[ChatSlotContext]>,
+    order?: number
+  ): void {
+    this._kit.registerChatSlotRenderer(slotId, {
+      id: id,
+      pluginId: this._plugin.id,
+      order: order !== undefined ? order : 100,
+      builder: builder,
+    });
+  }
+
+  registerMessageSlot(
+    slotId: string,
+    id: string,
+    builder: WrappedBuilder<[MessageSlotContext]>,
+    order?: number
+  ): void {
+    this._kit.registerMessageSlotRenderer(slotId, {
+      id: id,
+      pluginId: this._plugin.id,
+      order: order !== undefined ? order : 100,
+      builder: builder,
+    });
+  }
+
+  registerConversationSlot(
+    slotId: string,
+    id: string,
+    builder: WrappedBuilder<[ConversationSlotContext]>,
+    order?: number
+  ): void {
+    this._kit.registerConversationSlotRenderer(slotId, {
+      id: id,
+      pluginId: this._plugin.id,
+      order: order !== undefined ? order : 100,
+      builder: builder,
+    });
+  }
+
   registerAction(listId: string, action: EmAction): void {
     this._kit.claimOwnership('action', listId + ':' + action.id, this._plugin);
     this._kit.registerAction(listId, action);
+  }
+
+  registerMessageActionProvider(id: string, provider: MessageActionProvider): void {
+    this._kit.registerMessageActionProvider(id, provider);
+  }
+
+  registerGroupDetailActionProvider(id: string, provider: GroupDetailActionProvider): void {
+    this._kit.registerGroupDetailActionProvider(id, provider);
+  }
+
+  registerQuickReactionBar(builder: WrappedBuilder<[MessageSlotContext]>): void {
+    this._kit.registerQuickReactionBar(builder);
   }
 
   registerFlow(flowId: string, flow: EmFlow): void {
@@ -171,7 +248,7 @@ class PluginApiProxy implements EmKitPluginApi {
  */
 export class EmKit {
   /** 当前 Kit 版本号（SemVer） */
-  static readonly VERSION: string = '0.3.2';
+  static readonly VERSION: string = '0.4.0';
 
   private _impls: Map<string, ErasedOpFn> = new Map();
   private _overrides: Map<string, ErasedOpFn> = new Map();
@@ -182,18 +259,36 @@ export class EmKit {
   private _flowListeners: FlowEventListener[] = [];
   private _eventListeners: Map<string, KitEventListener[]> = new Map();
   private _adapter: NavAdapter | null = null;
+  private _navStack: NavPathStack | null = null;
 
   // 插件与扩展点状态
   private _installedPlugins: EmKitPlugin[] = [];
   private _installedPluginIds: Set<string> = new Set();
   private _ownership: Map<string, OwnerRecord> = new Map();
   private _registeredPages: Set<string> = new Set();
+  private _pageBuilders: Map<string, WrappedBuilder<[Object]>> = new Map();
   private _messageRenderers: Map<string, MessageSummaryRenderer> = new Map();
   private _messageBubbleRenderers: Map<string, WrappedBuilder<[Message]>> = new Map();
+  private _chatSlots: Map<string, ChatSlotRendererEntry[]> = new Map();
+  private _messageSlots: Map<string, MessageSlotRendererEntry[]> = new Map();
+  private _conversationSlots: Map<string, ConversationSlotRendererEntry[]> = new Map();
   private _beforeSendMiddlewares: BeforeSendMiddleware[] = [];
   private _afterReceiveMiddlewares: AfterReceiveMiddleware[] = [];
   private _actionLists: Map<string, EmAction[]> = new Map();
   private _actionModifiers: Map<string, ActionListModifier[]> = new Map();
+  private _messageActionProviders: Map<string, MessageActionProvider> = new Map();
+  private _groupDetailActionProviders: Map<string, GroupDetailActionProvider> = new Map();
+  private _quickReactionBar: WrappedBuilder<[MessageSlotContext]> | null = null;
+
+  // 二期聊天页运行时 UI 协作状态（引用草稿、多选模式、编辑请求、滚动定位、回应详情）
+  private _quoteDrafts: Map<string, QuoteRef> = new Map();
+  private _quoteListeners: Map<string, ((quote: QuoteRef | null) => void)[]> = new Map();
+  private _multiSelectConvId: string = '';
+  private _selectedMessageIds: Set<string> = new Set();
+  private _multiSelectListeners: ((convId: string, selectedIds: string[]) => void)[] = [];
+  private _scrollListeners: Map<string, ((messageId: string) => void)[]> = new Map();
+  private _editListeners: ((msg: Message) => void)[] = [];
+  private _reactionDetailListeners: ((req: ReactionDetailRequest) => void)[] = [];
 
   /** 流程会话表（仅进程内存存活期间有效） */
   readonly sessions: SessionTable = new SessionTable();
@@ -214,16 +309,32 @@ export class EmKit {
     this._flowListeners = [];
     this._eventListeners.clear();
     this._adapter = null;
+    this._navStack = null;
     this._installedPlugins = [];
     this._installedPluginIds.clear();
     this._ownership.clear();
     this._registeredPages.clear();
+    this._pageBuilders.clear();
     this._messageRenderers.clear();
     this._messageBubbleRenderers.clear();
+    this._chatSlots.clear();
+    this._messageSlots.clear();
+    this._conversationSlots.clear();
     this._beforeSendMiddlewares = [];
     this._afterReceiveMiddlewares = [];
     this._actionLists.clear();
     this._actionModifiers.clear();
+    this._messageActionProviders.clear();
+    this._groupDetailActionProviders.clear();
+    this._quickReactionBar = null;
+    this._quoteDrafts.clear();
+    this._quoteListeners.clear();
+    this._multiSelectConvId = '';
+    this._selectedMessageIds.clear();
+    this._multiSelectListeners = [];
+    this._scrollListeners.clear();
+    this._editListeners = [];
+    this._reactionDetailListeners = [];
     this.sessions.clear();
   }
 
@@ -237,6 +348,25 @@ export class EmKit {
   /** 获取当前导航适配层 */
   getAdapter(): NavAdapter | null {
     return this._adapter;
+  }
+
+  /** 绑定 NavPathStack，供插件与默认意图直接推入页面 */
+  setNavStack(navStack: NavPathStack | null): void {
+    this._navStack = navStack;
+  }
+
+  /** 获取已绑定的 NavPathStack */
+  getNavStack(): NavPathStack | null {
+    return this._navStack;
+  }
+
+  /** 直接推入指定名称的页面（返回是否成功推入） */
+  pushNavPage(pageName: string, param: Object): boolean {
+    if (this._navStack !== null) {
+      this._navStack.pushPathByName(pageName, param);
+      return true;
+    }
+    return false;
   }
 
   /** 推入页面并等待页面结果（ok 或 back） */
@@ -451,6 +581,352 @@ export class EmKit {
   /** 检查页面 ID 是否已注册 */
   hasPageId(pageId: string): boolean {
     return this._registeredPages.has(pageId);
+  }
+
+  /** 注册页面 ArkUI 构建器（用于插件动态扩展 NavDestination） */
+  registerPageBuilder(pageId: string, builder: WrappedBuilder<[Object]>): void {
+    this._registeredPages.add(pageId);
+    this._pageBuilders.set(pageId, builder);
+  }
+
+  /** 获取动态注册的页面 ArkUI 构建器 */
+  getPageBuilder(pageId: string): WrappedBuilder<[Object]> | undefined {
+    return this._pageBuilders.get(pageId);
+  }
+
+  // ── 多渲染器插槽（同一 SlotIds 支持多插件有序叠加，不互相覆盖） ────────────
+
+  /** 注册聊天页级插槽渲染器（同 id 替换，不同 id 按 order 升序叠加） */
+  registerChatSlotRenderer(slotId: string, entry: ChatSlotRendererEntry): void {
+    let list = this._chatSlots.get(slotId);
+    if (list === undefined) {
+      list = [];
+      this._chatSlots.set(slotId, list);
+    }
+    let replaced = false;
+    for (let i = 0; i < list.length; i++) {
+      if (list[i].id === entry.id) {
+        list[i] = entry;
+        replaced = true;
+        break;
+      }
+    }
+    if (!replaced) {
+      list.push(entry);
+    }
+    list.sort((a: ChatSlotRendererEntry, b: ChatSlotRendererEntry): number => a.order - b.order);
+  }
+
+  /** 获取指定聊天页插槽的全部有序渲染器 */
+  getChatSlotRenderers(slotId: string): ChatSlotRendererEntry[] {
+    const list = this._chatSlots.get(slotId);
+    return list !== undefined ? list.slice() : [];
+  }
+
+  /** 注册消息级插槽渲染器（同 id 替换，不同 id 按 order 升序叠加） */
+  registerMessageSlotRenderer(slotId: string, entry: MessageSlotRendererEntry): void {
+    let list = this._messageSlots.get(slotId);
+    if (list === undefined) {
+      list = [];
+      this._messageSlots.set(slotId, list);
+    }
+    let replaced = false;
+    for (let i = 0; i < list.length; i++) {
+      if (list[i].id === entry.id) {
+        list[i] = entry;
+        replaced = true;
+        break;
+      }
+    }
+    if (!replaced) {
+      list.push(entry);
+    }
+    list.sort((a: MessageSlotRendererEntry, b: MessageSlotRendererEntry): number => a.order - b.order);
+  }
+
+  /** 获取指定消息插槽的全部有序渲染器 */
+  getMessageSlotRenderers(slotId: string): MessageSlotRendererEntry[] {
+    const list = this._messageSlots.get(slotId);
+    return list !== undefined ? list.slice() : [];
+  }
+
+  /** 注册会话列表项插槽渲染器（同 id 替换，不同 id 按 order 升序叠加） */
+  registerConversationSlotRenderer(slotId: string, entry: ConversationSlotRendererEntry): void {
+    let list = this._conversationSlots.get(slotId);
+    if (list === undefined) {
+      list = [];
+      this._conversationSlots.set(slotId, list);
+    }
+    let replaced = false;
+    for (let i = 0; i < list.length; i++) {
+      if (list[i].id === entry.id) {
+        list[i] = entry;
+        replaced = true;
+        break;
+      }
+    }
+    if (!replaced) {
+      list.push(entry);
+    }
+    list.sort((a: ConversationSlotRendererEntry, b: ConversationSlotRendererEntry): number => a.order - b.order);
+  }
+
+  /** 获取指定会话列表项插槽的全部有序渲染器 */
+  getConversationSlotRenderers(slotId: string): ConversationSlotRendererEntry[] {
+    const list = this._conversationSlots.get(slotId);
+    return list !== undefined ? list.slice() : [];
+  }
+
+  /** 注册消息长按上下文动作提供者 */
+  registerMessageActionProvider(id: string, provider: MessageActionProvider): void {
+    this._messageActionProviders.set(id, provider);
+  }
+
+  /** 汇总指定消息的全部长按动作（含插件提供者与宿主修改器，自动按 id 去重并过滤不可见项） */
+  getMessageActions(ctx: MessageActionContext): EmAction[] {
+    const merged: EmAction[] = [];
+    this._messageActionProviders.forEach((provider: MessageActionProvider): void => {
+      const produced = provider(ctx);
+      for (let i = 0; i < produced.length; i++) {
+        const act = produced[i];
+        let found = false;
+        for (let j = 0; j < merged.length; j++) {
+          if (merged[j].id === act.id) {
+            merged[j] = act;
+            found = true;
+            break;
+          }
+        }
+        if (!found) {
+          merged.push(act);
+        }
+      }
+    });
+    let current: EmAction[] = merged;
+    const mods = this._actionModifiers.get(ActionListIds.messageLongPress);
+    if (mods !== undefined) {
+      for (let i = 0; i < mods.length; i++) {
+        current = mods[i](current);
+      }
+    }
+    const visibleList: EmAction[] = [];
+    for (let i = 0; i < current.length; i++) {
+      if (current[i].visible !== false) {
+        visibleList.push(current[i]);
+      }
+    }
+    return visibleList;
+  }
+
+  /** 注册群详情页扩展动作提供者 */
+  registerGroupDetailActionProvider(id: string, provider: GroupDetailActionProvider): void {
+    this._groupDetailActionProviders.set(id, provider);
+  }
+
+  /** 获取群详情页扩展动作列表 */
+  getGroupDetailActions(ctx: GroupDetailActionContext): EmAction[] {
+    const merged: EmAction[] = [];
+    this._groupDetailActionProviders.forEach((provider: GroupDetailActionProvider): void => {
+      const produced = provider(ctx);
+      for (let i = 0; i < produced.length; i++) {
+        if (produced[i].visible !== false) {
+          merged.push(produced[i]);
+        }
+      }
+    });
+    return merged;
+  }
+
+  /** 注册长按菜单顶部快捷表情栏渲染器 */
+  registerQuickReactionBar(builder: WrappedBuilder<[MessageSlotContext]>): void {
+    this._quickReactionBar = builder;
+  }
+
+  /** 获取长按菜单顶部快捷表情栏渲染器 */
+  getQuickReactionBar(): WrappedBuilder<[MessageSlotContext]> | null {
+    return this._quickReactionBar;
+  }
+
+  // ── 二期聊天页运行时 UI 协作总线 ────────────────────────────────────────────
+
+  /** 设置或清空指定会话的引用回复草稿 */
+  setQuoteDraft(conversationId: string, quote: QuoteRef | null): void {
+    if (quote === null) {
+      this._quoteDrafts.delete(conversationId);
+    } else {
+      this._quoteDrafts.set(conversationId, quote);
+    }
+    const ls = this._quoteListeners.get(conversationId);
+    if (ls !== undefined) {
+      const snapshot = ls.slice();
+      for (let i = 0; i < snapshot.length; i++) {
+        snapshot[i](quote);
+      }
+    }
+  }
+
+  /** 读取指定会话的当前引用回复草稿 */
+  getQuoteDraft(conversationId: string): QuoteRef | null {
+    const q = this._quoteDrafts.get(conversationId);
+    return q !== undefined ? q : null;
+  }
+
+  /** 订阅指定会话的引用回复草稿变更 */
+  subscribeQuoteDraft(conversationId: string, listener: (quote: QuoteRef | null) => void): () => void {
+    let ls = this._quoteListeners.get(conversationId);
+    if (ls === undefined) {
+      ls = [];
+      this._quoteListeners.set(conversationId, ls);
+    }
+    ls.push(listener);
+    listener(this.getQuoteDraft(conversationId));
+    const self = this;
+    return (): void => {
+      const arr = self._quoteListeners.get(conversationId);
+      if (arr !== undefined) {
+        const idx = arr.indexOf(listener);
+        if (idx >= 0) {
+          arr.splice(idx, 1);
+        }
+      }
+    };
+  }
+
+  /** 进入消息多选模式（可选初始选中一条消息） */
+  enterMultiSelect(conversationId: string, initialMsgId?: string): void {
+    this._multiSelectConvId = conversationId;
+    this._selectedMessageIds.clear();
+    if (initialMsgId !== undefined && initialMsgId.length > 0) {
+      this._selectedMessageIds.add(initialMsgId);
+    }
+    this._notifyMultiSelectListeners();
+  }
+
+  /** 退出消息多选模式 */
+  exitMultiSelect(): void {
+    this._multiSelectConvId = '';
+    this._selectedMessageIds.clear();
+    this._notifyMultiSelectListeners();
+  }
+
+  /** 切换某条消息的多选状态 */
+  toggleSelectMessage(conversationId: string, messageId: string): void {
+    if (this._multiSelectConvId !== conversationId) {
+      this._multiSelectConvId = conversationId;
+      this._selectedMessageIds.clear();
+    }
+    if (this._selectedMessageIds.has(messageId)) {
+      this._selectedMessageIds.delete(messageId);
+    } else {
+      this._selectedMessageIds.add(messageId);
+    }
+    this._notifyMultiSelectListeners();
+  }
+
+  /** 判断指定会话是否处于多选模式 */
+  isMultiSelectMode(conversationId: string): boolean {
+    return this._multiSelectConvId.length > 0 && this._multiSelectConvId === conversationId;
+  }
+
+  /** 获取当前多选已选中的消息 ID 列表 */
+  getSelectedMessageIds(): string[] {
+    const res: string[] = [];
+    this._selectedMessageIds.forEach((id: string): void => {
+      res.push(id);
+    });
+    return res;
+  }
+
+  /** 订阅消息多选模式与选中列表变化 */
+  subscribeMultiSelect(listener: (convId: string, selectedIds: string[]) => void): () => void {
+    this._multiSelectListeners.push(listener);
+    listener(this._multiSelectConvId, this.getSelectedMessageIds());
+    const self = this;
+    return (): void => {
+      const idx = self._multiSelectListeners.indexOf(listener);
+      if (idx >= 0) {
+        self._multiSelectListeners.splice(idx, 1);
+      }
+    };
+  }
+
+  private _notifyMultiSelectListeners(): void {
+    const ids = this.getSelectedMessageIds();
+    const snapshot = this._multiSelectListeners.slice();
+    for (let i = 0; i < snapshot.length; i++) {
+      snapshot[i](this._multiSelectConvId, ids);
+    }
+  }
+
+  /** 请求聊天页滚动定位并高亮指定消息（用于引用点击与置顶消息回跳） */
+  requestScrollToMessage(conversationId: string, messageId: string): void {
+    const ls = this._scrollListeners.get(conversationId);
+    if (ls !== undefined) {
+      const snapshot = ls.slice();
+      for (let i = 0; i < snapshot.length; i++) {
+        snapshot[i](messageId);
+      }
+    }
+  }
+
+  /** 订阅指定会话的滚动定位消息请求 */
+  subscribeScrollToMessage(conversationId: string, listener: (messageId: string) => void): () => void {
+    let ls = this._scrollListeners.get(conversationId);
+    if (ls === undefined) {
+      ls = [];
+      this._scrollListeners.set(conversationId, ls);
+    }
+    ls.push(listener);
+    const self = this;
+    return (): void => {
+      const arr = self._scrollListeners.get(conversationId);
+      if (arr !== undefined) {
+        const idx = arr.indexOf(listener);
+        if (idx >= 0) {
+          arr.splice(idx, 1);
+        }
+      }
+    };
+  }
+
+  /** 请求聊天页弹出消息编辑弹窗 */
+  requestEditMessage(msg: Message): void {
+    const snapshot = this._editListeners.slice();
+    for (let i = 0; i < snapshot.length; i++) {
+      snapshot[i](msg);
+    }
+  }
+
+  /** 订阅编辑消息弹窗请求 */
+  subscribeEditMessageRequest(listener: (msg: Message) => void): () => void {
+    this._editListeners.push(listener);
+    const self = this;
+    return (): void => {
+      const idx = self._editListeners.indexOf(listener);
+      if (idx >= 0) {
+        self._editListeners.splice(idx, 1);
+      }
+    };
+  }
+
+  /** 请求展示表情回应成员详情弹窗 */
+  requestReactionDetail(req: ReactionDetailRequest): void {
+    const snapshot = this._reactionDetailListeners.slice();
+    for (let i = 0; i < snapshot.length; i++) {
+      snapshot[i](req);
+    }
+  }
+
+  /** 订阅表情回应成员详情弹窗请求 */
+  subscribeReactionDetail(listener: (req: ReactionDetailRequest) => void): () => void {
+    this._reactionDetailListeners.push(listener);
+    const self = this;
+    return (): void => {
+      const idx = self._reactionDetailListeners.indexOf(listener);
+      if (idx >= 0) {
+        self._reactionDetailListeners.splice(idx, 1);
+      }
+    };
   }
 
   /** 全局注册消息类型的摘要/自定义渲染器 */

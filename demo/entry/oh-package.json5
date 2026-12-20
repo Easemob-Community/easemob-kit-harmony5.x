@@ -1,9 +1,12 @@
 {
   "name": "entry",
-  "version": "0.3.3",
+  "version": "0.4.0",
   "description": "环信 UIKit 5.x 鸿蒙 Demo 入口模块",
   "dependencies": {
     "@easemob/chatsdk": "file:../../libs/chatsdk-5.2.0.har",
-    "@emkit/harmony": "file:../../emkit"
+    "@emkit/harmony": "file:../../emkit",
+    "@emkit/harmony-reaction": "file:../../emkit_reaction",
+    "@emkit/harmony-thread": "file:../../emkit_thread",
+    "@emkit/harmony-translate": "file:../../emkit_translate"
   }
 }

@@ -4,7 +4,7 @@
 import { Op } from './Op';
 import { Intent } from './Intent';
 import { EmFlow } from './EmFlow';
-import { Message } from '../catalog/Catalog';
+import { Conversation, ConversationType, Message } from '../catalog/Catalog';
 
 /** 动作视觉样式（六端统一） */
 export enum ActionStyle {
@@ -70,6 +70,98 @@ export type MessageSummaryRenderer = (message: Message) => string;
 /** 通用事件监听器 */
 export type KitEventListener = (payload: Object) => void;
 
+/** 聊天页级插槽上下文（用于 chat.banner / composer.top / composer.bottom） */
+export interface ChatSlotContext {
+  /** 当前会话 ID */
+  conversationId: string;
+  /** 当前会话类型 */
+  conversationType: ConversationType;
+}
+
+/** 消息级插槽上下文（用于 message.bubbleTop / message.bubbleBottom / message.status） */
+export interface MessageSlotContext {
+  /** 所属会话 ID */
+  conversationId: string;
+  /** 所属会话类型 */
+  conversationType: ConversationType;
+  /** 当前消息实体 */
+  message: Message;
+}
+
+/** 会话列表项插槽上下文（用于 conversation.itemTrailing） */
+export interface ConversationSlotContext {
+  /** 当前会话实体 */
+  conversation: Conversation;
+}
+
+/** 聊天页插槽渲染项（支持同一 SlotIds 多插件有序叠加） */
+export interface ChatSlotRendererEntry {
+  /** 渲染项唯一标识（同 ID 再次注册可覆盖） */
+  id: string;
+  /** 所属插件 ID */
+  pluginId: string;
+  /** 排序权重（越小越靠前） */
+  order: number;
+  /** ArkUI 包装构建器 */
+  builder: WrappedBuilder<[ChatSlotContext]>;
+}
+
+/** 消息插槽渲染项（支持同一 SlotIds 多插件有序叠加） */
+export interface MessageSlotRendererEntry {
+  /** 渲染项唯一标识（同 ID 再次注册可覆盖） */
+  id: string;
+  /** 所属插件 ID */
+  pluginId: string;
+  /** 排序权重（越小越靠前） */
+  order: number;
+  /** ArkUI 包装构建器 */
+  builder: WrappedBuilder<[MessageSlotContext]>;
+}
+
+/** 会话列表插槽渲染项（支持同一 SlotIds 多插件有序叠加） */
+export interface ConversationSlotRendererEntry {
+  /** 渲染项唯一标识（同 ID 再次注册可覆盖） */
+  id: string;
+  /** 所属插件 ID */
+  pluginId: string;
+  /** 排序权重（越小越靠前） */
+  order: number;
+  /** ArkUI 包装构建器 */
+  builder: WrappedBuilder<[ConversationSlotContext]>;
+}
+
+/** 消息长按上下文（用于动态生成上下文相关的消息长按动作） */
+export interface MessageActionContext {
+  /** 当前被长按的消息 */
+  message: Message;
+  /** 所属会话 ID */
+  conversationId: string;
+  /** 所属会话类型 */
+  conversationType: ConversationType;
+  /** 关闭长按菜单回调 */
+  closeMenu: () => void;
+}
+
+/** 消息长按动作提供者函数 */
+export type MessageActionProvider = (ctx: MessageActionContext) => EmAction[];
+
+/** 群详情操作上下文（用于群详情页扩展入口，如群话题） */
+export interface GroupDetailActionContext {
+  /** 当前群组 ID */
+  groupId: string;
+}
+
+/** 群详情动作提供者函数 */
+export type GroupDetailActionProvider = (ctx: GroupDetailActionContext) => EmAction[];
+
+/** 表情回应成员详情弹窗请求载荷 */
+export interface ReactionDetailRequest {
+  /** 目标消息 ID */
+  messageId: string;
+  /** 表情符号 */
+  reaction: string;
+}
+
 /**
  * 插件安装时拿到的受限 API（与宿主公开扩展点一致，但不暴露内部会话表）
  * kit 会自动记录每项注册的所有者插件 ID，用于所有权冲突检测。
@@ -96,11 +188,50 @@ export interface EmKitPluginApi {
   /** 注册页面标识（计入所有权） */
   registerPage(pageId: string): void;
 
+  /** 注册页面 ArkUI 构建器（用于外部插件 HAR 注册 NavDestination 页面） */
+  registerPageBuilder(pageId: string, builder: WrappedBuilder<[Object]>): void;
+
   /** 注册消息类型摘要/渲染器（计入所有权） */
   registerMessageRenderer(messageType: string, renderer: MessageSummaryRenderer): void;
 
+  /** 注册消息类型自定义 ArkUI 气泡渲染器（计入所有权） */
+  registerMessageBubbleRenderer(messageType: string, builder: WrappedBuilder<[Message]>): void;
+
+  /** 注册聊天页插槽渲染器（同 SlotIds 支持多插件有序叠加） */
+  registerChatSlot(
+    slotId: string,
+    id: string,
+    builder: WrappedBuilder<[ChatSlotContext]>,
+    order?: number
+  ): void;
+
+  /** 注册消息插槽渲染器（同 SlotIds 支持多插件有序叠加） */
+  registerMessageSlot(
+    slotId: string,
+    id: string,
+    builder: WrappedBuilder<[MessageSlotContext]>,
+    order?: number
+  ): void;
+
+  /** 注册会话列表项插槽渲染器（同 SlotIds 支持多插件有序叠加） */
+  registerConversationSlot(
+    slotId: string,
+    id: string,
+    builder: WrappedBuilder<[ConversationSlotContext]>,
+    order?: number
+  ): void;
+
   /** 注册动作项到指定动作列表（计入所有权） */
   registerAction(listId: string, action: EmAction): void;
+
+  /** 注册消息长按上下文动作提供者（支持按消息类型/方向动态生成菜单项） */
+  registerMessageActionProvider(id: string, provider: MessageActionProvider): void;
+
+  /** 注册群详情页扩展动作提供者 */
+  registerGroupDetailActionProvider(id: string, provider: GroupDetailActionProvider): void;
+
+  /** 注册长按菜单顶部快捷表情栏渲染器 */
+  registerQuickReactionBar(builder: WrappedBuilder<[MessageSlotContext]>): void;
 
   /** 注册默认流程模板 */
   registerFlow(flowId: string, flow: EmFlow): void;

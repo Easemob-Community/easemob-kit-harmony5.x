@@ -29,6 +29,16 @@ export class HarmonyNavAdapter implements NavAdapter {
     this._navStack = navStack;
   }
 
+  /** 获取底层 NavPathStack，供插件与默认意图路由直接推页 */
+  getNavStack(): NavPathStack {
+    return this._navStack;
+  }
+
+  /** 直接推入指定名称的 NavDestination 页面（非流程步骤页） */
+  pushDirect(pageName: string, param: Object): void {
+    this._navStack.pushPathByName(pageName, param);
+  }
+
   async push(pageName: string, sessionId: string): Promise<PageResult> {
     const topName = this._getTopPageName();
     const last: HandleEntry | null = this._handles.length > 0 ? this._handles[this._handles.length - 1] : null;

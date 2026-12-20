@@ -2,8 +2,8 @@
 
 面向 HarmonyOS（ArkTS + ArkUI）开发者的环信 IM UI 组件库。基于环信官方 5.x 鸿蒙 SDK（`@easemob/chatsdk`）全新自研，提供开箱即用的会话列表、单聊、群聊、通讯录、好友申请与群组管理界面，并围绕 **Op 操作 / Intent 意图 / EmFlow 流程 / Plugin 插件 / `@BuilderParam` 插槽** 构建完整的可扩展体系。
 
-- **当前版本**：`0.3.5`
-- **包名**：`@emkit/harmony`（HAR 模块）
+- **当前版本**：`0.4.0`
+- **包名**：`@emkit/harmony`（核心 HAR）及 3 个可选独立外部插件 HAR（`@emkit/harmony-reaction`、`@emkit/harmony-thread`、`@emkit/harmony-translate`）
 - **底座 SDK**：`@easemob/chatsdk`（5.2.0 本地 HAR）
 - **设计风格**：翡翠绿主题（主色 `#0E8A78`），严格遵循 ArkTS 静态类型规范（零 `any`）
 
@@ -53,7 +53,25 @@
   - 支持用户搜索、附言发起好友申请、申请列表同意/拒绝、长按删除好友二次确认。
 - **群组管理（`GroupListPage`、`GroupInfoFormPage`、`GroupDetailPage`、`GroupMemberListPage`）**：
   - 一站式群名称/简介与多选好友建群、我的群聊列表、群详情与群成员查看、退出/解散群聊二次确认。
-- **后续期预留入口**：翻译、音视频通话等后续期能力在一期即保留 UI 入口，点击时发出 `EventNames.featureUnavailable` 事件，由宿主统一提示。
+- **后续期预留入口**：快捷回复、音视频通话等未开放能力保留 UI 入口，点击时发出 `EventNames.featureUnavailable` 事件，由宿主统一提示。
+
+## 二期能力与独立插件矩阵（`0.4.0` 新增）
+
+### 1. 5 个 Kit 内置插件（默认加载，支持宿主 `replaces` 替换）
+
+- **`builtin.quote`（引用回复）**：输入框上方引用预览条、`beforeSend` 自动序列化写入 `ext['msgQuote']`、气泡顶引用块点击滚动定位并高亮原消息。
+- **`builtin.edit`（消息编辑）**：己方文本消息长按弹出编辑弹窗（`Ops.messageEdit`）与「已编辑」状态标注。
+- **`builtin.pin`（消息置顶）**：长按置顶/取消置顶（`Ops.messagePin` / `unpin`）、聊天页顶部置顶横幅（`SlotIds.chatBanner`）与 `PinnedMessagesPage` 置顶消息列表页。
+- **`builtin.forward`（转发与多选）**：单条转发、多选模式复选框与底部工具栏（逐条转发/合并转发/批量删除）、`COMBINE` 合并转发卡片渲染器（`[聊天记录]`）、`CombineDetailPage` 与 `ForwardTargetPage`。
+- **`builtin.report`（消息举报）**：`ReportMessagePage` 举报原因分类选择与说明提交（`Ops.messageReport`）。
+
+### 2. 3 个独立外部插件 HAR 模块（仅依赖 `@emkit/harmony`，宿主按需通过 `plugins: [...]` 显式注入）
+
+| 模块目录 | 包名 | 插件 ID | 核心能力 |
+| :--- | :--- | :--- | :--- |
+| `emkit_reaction/` | `@emkit/harmony-reaction` | `plugin.reaction` | 长按菜单顶部快捷表情栏 + 气泡下方回应胶囊（计数/己方高亮/点击切换）+ 回应成员详情弹窗 |
+| `emkit_thread/` | `@emkit/harmony-thread` | `plugin.thread` | 群消息气泡下方话题入口条 + 群详情「群话题」入口 + `ThreadListPage` + `ThreadChatPage` |
+| `emkit_translate/` | `@emkit/harmony-translate` | `plugin.translate` | 文本消息翻译（默认走环信 SDK，支持 `translateProvider` 自定义接管与 `fallbackProvider` 降级）+ 气泡下方译文卡片（含收起按钮） |
 
 ---
 

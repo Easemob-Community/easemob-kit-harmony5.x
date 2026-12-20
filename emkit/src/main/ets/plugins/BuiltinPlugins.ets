@@ -11,6 +11,7 @@ import { EmKit } from '../core/EmKit';
 import { EmFlow, FlowCtx, StepDef } from '../core/EmFlow';
 import { EmKitPlugin, EmKitPluginApi, EmAction, ActionStyle, ActionPlacement } from '../core/Plugin';
 import { StepResult, okResult, backResult, cancelResult } from '../core/types';
+import { createPhase2BuiltinPlugins } from './Phase2BuiltinPlugins';
 import {
   Ops,
   Intents,
@@ -1265,9 +1266,9 @@ export function createBuiltinCorePlugin(kit: EmKit): EmKitPlugin {
   return plugin;
 }
 
-/** 创建一期全部内置插件（按固定顺序安装） */
+/** 创建全部内置插件（一期核心与富媒体 + 二期引用/编辑/置顶/转发/举报，按固定顺序安装） */
 export function createBuiltinPlugins(kit: EmKit): EmKitPlugin[] {
-  return [
+  const base: EmKitPlugin[] = [
     createBuiltinCorePlugin(kit),
     createBuiltinMediaPlugin(kit),
     createBuiltinFilePlugin(kit),
@@ -1275,4 +1276,9 @@ export function createBuiltinPlugins(kit: EmKit): EmKitPlugin[] {
     createBuiltinCardPlugin(kit),
     createBuiltinVoicePlugin(kit),
   ];
+  const phase2 = createPhase2BuiltinPlugins(kit);
+  for (let i = 0; i < phase2.length; i++) {
+    base.push(phase2[i]);
+  }
+  return base;
 }

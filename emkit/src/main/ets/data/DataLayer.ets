@@ -12,6 +12,10 @@ import {
   GroupMember,
   ConversationType,
   MessageStatus,
+  PinnedMessageInfo,
+  ReactionItem,
+  ChatThreadInfo,
+  TranslationResult,
 } from '../catalog/Catalog';
 
 /** 会话列表变更回调 */
@@ -31,6 +35,12 @@ export type GroupListListener = (items: Group[]) => void;
 
 /** 群成员列表变更回调 */
 export type GroupMemberListListener = (items: GroupMember[]) => void;
+
+/** 会话置顶消息列表变更回调 */
+export type PinnedMessageListListener = (items: PinnedMessageInfo[]) => void;
+
+/** 群话题列表变更回调 */
+export type ThreadListListener = (items: ChatThreadInfo[]) => void;
 
 /** 生成会话复合主键 */
 function convKey(type: ConversationType, conversationId: string): string {
@@ -76,6 +86,12 @@ export class DataLayer {
   private _groupMembers: Map<string, Map<string, GroupMember>> = new Map();
   /** 用户资料缓存：key = userId */
   private _userCache: Map<string, User> = new Map();
+  /** 会话置顶消息表：key = conversationId */
+  private _pinnedMessages: Map<string, PinnedMessageInfo[]> = new Map();
+  /** 消息译文缓存：key = messageId */
+  private _translations: Map<string, TranslationResult> = new Map();
+  /** 群话题表：key = groupId → Map<threadId, ChatThreadInfo> */
+  private _threads: Map<string, Map<string, ChatThreadInfo>> = new Map();
 
   // 订阅监听器
   private _convListeners: ConversationListListener[] = [];
@@ -84,6 +100,8 @@ export class DataLayer {
   private _requestListeners: ContactRequestListListener[] = [];
   private _groupListeners: GroupListListener[] = [];
   private _groupMemberListeners: Map<string, GroupMemberListListener[]> = new Map();
+  private _pinnedListeners: Map<string, PinnedMessageListListener[]> = new Map();
+  private _threadListeners: Map<string, ThreadListListener[]> = new Map();
 
   // ── 会话 ──────────────────────────────────────────────────────────────────
 
@@ -255,6 +273,40 @@ export class DataLayer {
 
   // ── 消息窗口 ──────────────────────────────────────────────────────────────
 
+  /** 将新消息与已有内存态二期字段（译文/回应/置顶/话题）合并，防止局部刷新丢失状态 */
+  private _mergePhase2Fields(incoming: Message, prev: Message | undefined): Message {
+    const cachedTrans = this._translations.get(incoming.messageId);
+    const merged: Message = {
+      messageId: incoming.messageId,
+      localId: incoming.localId,
+      conversationId: incoming.conversationId,
+      conversationType: incoming.conversationType,
+      from: incoming.from,
+      to: incoming.to,
+      type: incoming.type,
+      text: incoming.text,
+      attachment: incoming.attachment,
+      location: incoming.location,
+      card: incoming.card,
+      combine: incoming.combine,
+      quote: incoming.quote !== undefined ? incoming.quote : (prev !== undefined ? prev.quote : undefined),
+      isEdited: incoming.isEdited === true ? true : (prev !== undefined ? prev.isEdited : undefined),
+      editedAt: incoming.editedAt !== undefined ? incoming.editedAt : (prev !== undefined ? prev.editedAt : undefined),
+      isPinned: incoming.isPinned !== undefined ? incoming.isPinned : (prev !== undefined ? prev.isPinned : undefined),
+      reactions: incoming.reactions !== undefined ? incoming.reactions : (prev !== undefined ? prev.reactions : undefined),
+      threadInfo: incoming.threadInfo !== undefined ? incoming.threadInfo : (prev !== undefined ? prev.threadInfo : undefined),
+      translation: incoming.translation !== undefined
+        ? incoming.translation
+        : (cachedTrans !== undefined ? cachedTrans : (prev !== undefined ? prev.translation : undefined)),
+      timestamp: incoming.timestamp,
+      localTimestamp: incoming.localTimestamp,
+      status: incoming.status,
+      direction: incoming.direction,
+      ext: incoming.ext,
+    };
+    return merged;
+  }
+
   /** 幂等写入或更新单条消息 */
   upsertMessage(type: ConversationType, msg: Message): void {
     const wkey = convKey(type, msg.conversationId);
@@ -267,13 +319,13 @@ export class DataLayer {
     let found = false;
     for (let i = 0; i < win.length; i++) {
       if (win[i].messageId === msg.messageId) {
-        win[i] = msg;
+        win[i] = this._mergePhase2Fields(msg, win[i]);
         found = true;
         break;
       }
     }
     if (!found) {
-      win.push(msg);
+      win.push(this._mergePhase2Fields(msg, undefined));
     }
 
     if (msg.status === MessageStatus.Sending) {
@@ -329,7 +381,9 @@ export class DataLayer {
       msgMap.set(win[i].messageId, win[i]);
     }
     for (let i = 0; i < incoming.length; i++) {
-      msgMap.set(incoming[i].messageId, incoming[i]);
+      const inc = incoming[i];
+      const prev = msgMap.get(inc.messageId);
+      msgMap.set(inc.messageId, this._mergePhase2Fields(inc, prev));
     }
 
     const merged: Message[] = [];
@@ -684,6 +738,349 @@ export class DataLayer {
     }
   }
 
+  // ── 二期扩展：编辑、置顶消息表、表情回应、译文缓存与群话题表 ──────────────────
+
+  /** 内部辅助：按 messageId 克隆修改窗口中的单条消息并通知订阅者 */
+  private _patchMessageInWindows(messageId: string, patcher: (orig: Message) => Message): void {
+    const affectedKeys: string[] = [];
+    this._messageWindows.forEach((win: Message[], wkey: string): void => {
+      let changed = false;
+      const next: Message[] = [];
+      for (let i = 0; i < win.length; i++) {
+        const m = win[i];
+        if (m.messageId === messageId || m.localId === messageId) {
+          next.push(patcher(m));
+          changed = true;
+        } else {
+          next.push(m);
+        }
+      }
+      if (changed) {
+        this._messageWindows.set(wkey, next);
+        affectedKeys.push(wkey);
+      }
+    });
+    for (let i = 0; i < affectedKeys.length; i++) {
+      this._notifyMsgListeners(affectedKeys[i]);
+    }
+  }
+
+  /** 克隆 Message 实体（ArkTS 严格类型，不使用对象展开语法） */
+  private _cloneMessage(orig: Message): Message {
+    const copy: Message = {
+      messageId: orig.messageId,
+      localId: orig.localId,
+      conversationId: orig.conversationId,
+      conversationType: orig.conversationType,
+      from: orig.from,
+      to: orig.to,
+      type: orig.type,
+      text: orig.text,
+      attachment: orig.attachment,
+      location: orig.location,
+      card: orig.card,
+      combine: orig.combine,
+      quote: orig.quote,
+      isEdited: orig.isEdited,
+      editedAt: orig.editedAt,
+      isPinned: orig.isPinned,
+      reactions: orig.reactions,
+      threadInfo: orig.threadInfo,
+      translation: orig.translation,
+      timestamp: orig.timestamp,
+      localTimestamp: orig.localTimestamp,
+      status: orig.status,
+      direction: orig.direction,
+      ext: orig.ext,
+    };
+    return copy;
+  }
+
+  /** 幂等更新已编辑消息的文本内容与编辑时间戳 */
+  updateMessageContent(messageId: string, text: string, editedAt: number): void {
+    this._patchMessageInWindows(messageId, (orig: Message): Message => {
+      const next = this._cloneMessage(orig);
+      next.text = text;
+      next.isEdited = true;
+      next.editedAt = editedAt;
+      return next;
+    });
+  }
+
+  /** 幂等更新消息的表情回应列表 */
+  updateMessageReactions(messageId: string, reactions: ReactionItem[]): void {
+    const copy = reactions.slice();
+    this._patchMessageInWindows(messageId, (orig: Message): Message => {
+      const next = this._cloneMessage(orig);
+      next.reactions = copy;
+      return next;
+    });
+  }
+
+  /** 缓存并应用单条消息的翻译结果 */
+  setMessageTranslation(result: TranslationResult): void {
+    this._translations.set(result.messageId, result);
+    this._patchMessageInWindows(result.messageId, (orig: Message): Message => {
+      const next = this._cloneMessage(orig);
+      next.translation = result;
+      return next;
+    });
+  }
+
+  /** 收起/清除单条消息的译文缓存 */
+  clearMessageTranslation(messageId: string): void {
+    this._translations.delete(messageId);
+    this._patchMessageInWindows(messageId, (orig: Message): Message => {
+      const next = this._cloneMessage(orig);
+      next.translation = undefined;
+      return next;
+    });
+  }
+
+  /** 读取单条消息已缓存的翻译结果 */
+  getMessageTranslation(messageId: string): TranslationResult | undefined {
+    return this._translations.get(messageId);
+  }
+
+  /** 批量替换指定会话的置顶消息列表（按 pinnedAt 倒序排列） */
+  setPinnedMessages(conversationId: string, items: PinnedMessageInfo[]): void {
+    const sorted = items.slice().sort((a: PinnedMessageInfo, b: PinnedMessageInfo): number => b.pinnedAt - a.pinnedAt);
+    this._pinnedMessages.set(conversationId, sorted);
+    const pinnedSet: Set<string> = new Set();
+    for (let i = 0; i < sorted.length; i++) {
+      pinnedSet.add(sorted[i].messageId);
+    }
+    // 同步窗口内消息的 isPinned 标记
+    const affectedKeys: string[] = [];
+    this._messageWindows.forEach((win: Message[], wkey: string): void => {
+      if (!wkey.endsWith(':' + conversationId)) {
+        return;
+      }
+      let changed = false;
+      const next: Message[] = [];
+      for (let i = 0; i < win.length; i++) {
+        const m = win[i];
+        const pinned = pinnedSet.has(m.messageId);
+        if ((m.isPinned === true) !== pinned) {
+          const clone = this._cloneMessage(m);
+          clone.isPinned = pinned;
+          next.push(clone);
+          changed = true;
+        } else {
+          next.push(m);
+        }
+      }
+      if (changed) {
+        this._messageWindows.set(wkey, next);
+        affectedKeys.push(wkey);
+      }
+    });
+    for (let i = 0; i < affectedKeys.length; i++) {
+      this._notifyMsgListeners(affectedKeys[i]);
+    }
+    this._notifyPinnedListeners(conversationId);
+  }
+
+  /** 幂等新增或更新一条置顶消息 */
+  upsertPinnedMessage(info: PinnedMessageInfo): void {
+    const prev = this._pinnedMessages.get(info.conversationId) ?? [];
+    const next: PinnedMessageInfo[] = [];
+    let replaced = false;
+    for (let i = 0; i < prev.length; i++) {
+      if (prev[i].messageId === info.messageId) {
+        next.push(info);
+        replaced = true;
+      } else {
+        next.push(prev[i]);
+      }
+    }
+    if (!replaced) {
+      next.push(info);
+    }
+    next.sort((a: PinnedMessageInfo, b: PinnedMessageInfo): number => b.pinnedAt - a.pinnedAt);
+    this._pinnedMessages.set(info.conversationId, next);
+    this._patchMessageInWindows(info.messageId, (orig: Message): Message => {
+      const clone = this._cloneMessage(orig);
+      clone.isPinned = true;
+      return clone;
+    });
+    this._notifyPinnedListeners(info.conversationId);
+  }
+
+  /** 移除指定会话中的一条置顶消息 */
+  removePinnedMessage(conversationId: string, messageId: string): void {
+    const prev = this._pinnedMessages.get(conversationId) ?? [];
+    const next: PinnedMessageInfo[] = [];
+    for (let i = 0; i < prev.length; i++) {
+      if (prev[i].messageId !== messageId) {
+        next.push(prev[i]);
+      }
+    }
+    this._pinnedMessages.set(conversationId, next);
+    this._patchMessageInWindows(messageId, (orig: Message): Message => {
+      const clone = this._cloneMessage(orig);
+      clone.isPinned = false;
+      return clone;
+    });
+    this._notifyPinnedListeners(conversationId);
+  }
+
+  /** 获取指定会话的置顶消息列表快照 */
+  getPinnedMessages(conversationId: string): PinnedMessageInfo[] {
+    const list = this._pinnedMessages.get(conversationId);
+    return list !== undefined ? list.slice() : [];
+  }
+
+  /** 订阅指定会话的置顶消息变更 */
+  subscribePinnedMessages(conversationId: string, listener: PinnedMessageListListener): () => void {
+    let ls = this._pinnedListeners.get(conversationId);
+    if (ls === undefined) {
+      ls = [];
+      this._pinnedListeners.set(conversationId, ls);
+    }
+    ls.push(listener);
+    listener(this.getPinnedMessages(conversationId));
+    const self = this;
+    return (): void => {
+      const arr = self._pinnedListeners.get(conversationId);
+      if (arr !== undefined) {
+        const idx = arr.indexOf(listener);
+        if (idx >= 0) {
+          arr.splice(idx, 1);
+        }
+      }
+    };
+  }
+
+  private _notifyPinnedListeners(conversationId: string): void {
+    const ls = this._pinnedListeners.get(conversationId);
+    if (ls === undefined) {
+      return;
+    }
+    const snapshot = this.getPinnedMessages(conversationId);
+    for (let i = 0; i < ls.length; i++) {
+      ls[i](snapshot);
+    }
+  }
+
+  /** 批量写入群话题列表并同步父消息上的 threadInfo */
+  setGroupThreads(groupId: string, items: ChatThreadInfo[]): void {
+    let map = this._threads.get(groupId);
+    if (map === undefined) {
+      map = new Map();
+      this._threads.set(groupId, map);
+    }
+    map.clear();
+    for (let i = 0; i < items.length; i++) {
+      const t = items[i];
+      map.set(t.threadId, t);
+      if (t.messageId.length > 0) {
+        this._patchMessageInWindows(t.messageId, (orig: Message): Message => {
+          const clone = this._cloneMessage(orig);
+          clone.threadInfo = t;
+          return clone;
+        });
+      }
+    }
+    this._notifyThreadListeners(groupId);
+  }
+
+  /** 幂等新增或更新单个群话题 */
+  upsertThread(thread: ChatThreadInfo): void {
+    let map = this._threads.get(thread.parentId);
+    if (map === undefined) {
+      map = new Map();
+      this._threads.set(thread.parentId, map);
+    }
+    map.set(thread.threadId, thread);
+    if (thread.messageId.length > 0) {
+      this._patchMessageInWindows(thread.messageId, (orig: Message): Message => {
+        const clone = this._cloneMessage(orig);
+        clone.threadInfo = thread;
+        return clone;
+      });
+    }
+    this._notifyThreadListeners(thread.parentId);
+  }
+
+  /** 移除指定群话题并清理父消息关联 */
+  removeThread(groupId: string, threadId: string): void {
+    const map = this._threads.get(groupId);
+    let parentMsgId = '';
+    if (map !== undefined) {
+      const prev = map.get(threadId);
+      if (prev !== undefined) {
+        parentMsgId = prev.messageId;
+      }
+      map.delete(threadId);
+    }
+    if (parentMsgId.length > 0) {
+      this._patchMessageInWindows(parentMsgId, (orig: Message): Message => {
+        const clone = this._cloneMessage(orig);
+        clone.threadInfo = undefined;
+        return clone;
+      });
+    }
+    this._notifyThreadListeners(groupId);
+  }
+
+  /** 获取指定群组的话题列表快照（按创建时间倒序） */
+  getGroupThreads(groupId: string): ChatThreadInfo[] {
+    const map = this._threads.get(groupId);
+    if (map === undefined) {
+      return [];
+    }
+    const list: ChatThreadInfo[] = [];
+    map.forEach((t: ChatThreadInfo): void => {
+      list.push(t);
+    });
+    list.sort((a: ChatThreadInfo, b: ChatThreadInfo): number => b.createdAt - a.createdAt);
+    return list;
+  }
+
+  /** 按 threadId 查找内存中的群话题 */
+  getThread(threadId: string): ChatThreadInfo | undefined {
+    let found: ChatThreadInfo | undefined = undefined;
+    this._threads.forEach((map: Map<string, ChatThreadInfo>): void => {
+      if (found === undefined && map.has(threadId)) {
+        found = map.get(threadId);
+      }
+    });
+    return found;
+  }
+
+  /** 订阅指定群组的话题列表变更 */
+  subscribeGroupThreads(groupId: string, listener: ThreadListListener): () => void {
+    let ls = this._threadListeners.get(groupId);
+    if (ls === undefined) {
+      ls = [];
+      this._threadListeners.set(groupId, ls);
+    }
+    ls.push(listener);
+    listener(this.getGroupThreads(groupId));
+    const self = this;
+    return (): void => {
+      const arr = self._threadListeners.get(groupId);
+      if (arr !== undefined) {
+        const idx = arr.indexOf(listener);
+        if (idx >= 0) {
+          arr.splice(idx, 1);
+        }
+      }
+    };
+  }
+
+  private _notifyThreadListeners(groupId: string): void {
+    const ls = this._threadListeners.get(groupId);
+    if (ls === undefined) {
+      return;
+    }
+    const snapshot = this.getGroupThreads(groupId);
+    for (let i = 0; i < ls.length; i++) {
+      ls[i](snapshot);
+    }
+  }
+
   // ── 清空数据（切换用户 / 登出时调用；不清空宿主订阅句柄，只清空业务数据） ───
 
   /** 清空全部用户态内存数据 */
@@ -696,6 +1093,9 @@ export class DataLayer {
     this._groups.clear();
     this._groupMembers.clear();
     this._userCache.clear();
+    this._pinnedMessages.clear();
+    this._translations.clear();
+    this._threads.clear();
     this._notifyConvListeners();
     this._notifyContactListeners();
     this._notifyRequestListeners();

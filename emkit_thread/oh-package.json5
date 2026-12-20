@@ -1,0 +1,12 @@
+{
+  "modelVersion": "6.0.0",
+  "name": "@emkit/harmony-thread",
+  "version": "0.4.0",
+  "description": "环信 UIKit 5.x 鸿蒙端群话题独立插件（@emkit/harmony-thread）",
+  "main": "src/main/ets/Index.ets",
+  "author": "",
+  "license": "Apache-2.0",
+  "dependencies": {
+    "@emkit/harmony": "file:../emkit"
+  }
+}

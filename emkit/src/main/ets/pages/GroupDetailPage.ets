@@ -5,6 +5,7 @@
 
 import { emKit } from '../core/EmKit';
 import { emKitSdk } from '../core/EmKitSdk';
+import { EmAction } from '../core/Plugin';
 import {
   Ops,
   Intents,
@@ -162,6 +163,36 @@ export struct GroupDetailPage {
           const payload: GroupDetailMembersTapPayload = { groupId: this._groupId };
           emKit.intents.emit(Intents.groupDetailMembersTap, payload);
         })
+
+        // 插件扩展入口（如 emkit_thread 注入的「群话题」入口）
+        ForEach(
+          emKit.getGroupDetailActions({ groupId: this._groupId }),
+          (act: EmAction) => {
+            Row() {
+              Text(act.label)
+                .fontSize(16)
+                .fontColor(EmColors.ink)
+              Blank()
+              if (act.subtitle !== undefined && act.subtitle.length > 0) {
+                Text(act.subtitle)
+                  .fontSize(13)
+                  .fontColor(EmColors.muted)
+                  .margin({ right: 6 })
+              }
+              Text('›')
+                .fontSize(20)
+                .fontColor(EmColors.muted)
+            }
+            .width('100%')
+            .padding({ left: 16, right: 16, top: 15, bottom: 15 })
+            .backgroundColor(EmColors.surface)
+            .borderRadius(12)
+            .onClick(() => {
+              act.perform();
+            })
+          },
+          (act: EmAction): string => act.id
+        )
 
         // 危险操作按钮（均带二次确认弹窗）
         if (this._group !== null && this._group.ownerId === emKitSdk.currentUserId) {

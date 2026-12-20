@@ -49,6 +49,42 @@
       ]
     },
     {
+      "name": "emkit_reaction",
+      "srcPath": "./emkit_reaction",
+      "targets": [
+        {
+          "name": "default",
+          "applyToProducts": [
+            "default"
+          ]
+        }
+      ]
+    },
+    {
+      "name": "emkit_thread",
+      "srcPath": "./emkit_thread",
+      "targets": [
+        {
+          "name": "default",
+          "applyToProducts": [
+            "default"
+          ]
+        }
+      ]
+    },
+    {
+      "name": "emkit_translate",
+      "srcPath": "./emkit_translate",
+      "targets": [
+        {
+          "name": "default",
+          "applyToProducts": [
+            "default"
+          ]
+        }
+      ]
+    },
+    {
       "name": "emkit_runner",
       "srcPath": "./testrunner",
       "targets": [

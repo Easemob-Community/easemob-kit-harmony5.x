@@ -1,6 +1,11 @@
 # `@emkit/harmony` 深度自定义与扩展开发指南
 
-本文档系统介绍环信 UIKit 5.x 鸿蒙端（`@emkit/harmony` `0.3.5`）的全部扩展机制。所有代码示例均严格遵循 ArkTS 静态类型规范（不使用 `any`），可直接参考落地。
+本文档系统介绍环信 UIKit 5.x 鸿蒙端（`@emkit/harmony` `0.4.0`）的全部扩展机制。所有代码示例均严格遵循 ArkTS 静态类型规范（不使用 `any`），可直接参考落地。
+
+> **v0.4.0 扩展点升级说明**：
+> - 所有 `SlotIds`（`chat.banner` / `composer.top` / `composer.bottom` / `message.bubbleTop` / `message.bubbleBottom` / `message.status` / `conversation.itemTrailing`）均已支持通过 `registerChatSlot` / `registerMessageSlot` / `registerConversationSlot` 注册**多个有序 `@Builder` 渲染器叠加渲染**，同一插槽上多个插件（如表情回应 + 群话题 + 译文卡片）按 `order` 升序共同展示、互不覆盖。
+> - 外部插件 HAR 可通过 `api.registerPageBuilder(pageId, wrapBuilder(...))` 动态向 `EmKitPageBuilder` 注册 `NavDestination` 页面，无需让 `emkit` 反向依赖插件。
+> - 可通过 `registerMessageActionProvider` / `registerGroupDetailActionProvider` / `registerQuickReactionBar` 注入上下文相关的动态长按动作、群详情入口与快捷表情栏。
 
 ---
 
