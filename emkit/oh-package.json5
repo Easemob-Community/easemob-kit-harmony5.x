@@ -1,7 +1,7 @@
 {
   "modelVersion": "6.0.0",
   "name": "@emkit/harmony",
-  "version": "0.3.3",
+  "version": "0.3.4",
   "description": "环信 UIKit 5.x 鸿蒙端组件库（@emkit/harmony）",
   "main": "src/main/ets/Index.ets",
   "author": "",

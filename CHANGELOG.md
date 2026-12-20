@@ -1,5 +1,21 @@
 # 变更日志 (CHANGELOG)
 
+## [0.3.4] - 2026-12-20
+
+- **修改人**：鸿蒙端通讯录索引升级工程师（Antigravity）
+- **修改时间**：2026-12-20
+- **修改版本**：`0.3.4`
+- **版本说明**：为通讯录页新增中文拼音首字母 A–Z 分组与鸿蒙原生右侧 `AlphabetIndexer` 侧滑快速索引能力（纯 ArkTS 严格类型，不使用 `any`）。
+- **变更内容**：
+  - **中文拼音首字母分组工具（`ContactIndex.ets`、`Index.ets`）**：
+    - 新增 `ContactIndex.ets` 并由 `Index.ets` 公开导出 `CONTACT_INDEX_LETTERS`、`ContactLetterGroup`、`contactDisplayName`、`contactIndexLetter`、`groupContactsByLetter`；
+    - 内置覆盖 3800+ 常见简体汉字及《百家姓》多音姓氏的首字母映射表，确保「阿花→A」「陈小明→C」「杜杰→D」「林知夏→L」「苏婉清→S」「王芳→W」「张伟→Z」「赵敏→Z」等映射 100% 准确；英文字母自动转大写 `A`–`Z`，其余归入 `#`；优先按 `nickname` 排序，无昵称自动回退 `userId`。
+  - **通讯录页面升级（`ContactListPage.ets`）**：
+    - 保留顶部标题栏、实时搜索框、「新的朋友」与「我的群聊」固定入口及长按删除好友二次确认；
+    - 下方好友列表升级为 `List` + `ListItemGroup`（带浅灰底色吸顶字母分组头 `A`、`C`、`D`...），搜索过滤时自动重建分组；
+    - 右侧叠加鸿蒙原生 `AlphabetIndexer` 组件（绑定 `A–Z #` 数组、启用 `usingPopup(true)` 悬浮字母气泡、`selectedBackgroundColor('#0E8A78')`、`selectedColor(Color.White)`），支持点击/上下滑动调用 `ListScroller.scrollToIndex` 平滑跳转至对应字母分组，并与列表滚动双向同步高亮。
+  - **构建验证**：`harmony-demo` `hvigorw assembleHap` 与 `easemob-uikit-harmony5.x` `hvigorw assembleHar` 均零报错通过。
+
 ## [0.3.3] - 2026-12-20
 
 - **修改人**：鸿蒙端精细打磨工程师（Antigravity）

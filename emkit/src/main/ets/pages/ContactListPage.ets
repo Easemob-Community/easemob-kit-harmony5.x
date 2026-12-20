@@ -1,7 +1,8 @@
-// 通讯录页（对齐设计稿翡翠绿主题）：
-// - 顶部搜索框实时过滤好友列表
+// 通讯录页（对齐设计稿翡翠绿主题，支持中文 A–Z 字母分组与右侧侧滑索引）：
+// - 顶部标题栏与搜索框（实时按昵称/ID 过滤好友列表并重建分组）
 // - 「新的朋友」（琥珀橙圆角图标 + 未读红点）与「我的群聊」（翡翠绿圆角图标）入口
-// - 好友列表：圆角彩色头像，点击发起单聊，长按弹出删除好友二次确认弹窗
+// - 下方好友列表：List + ListItemGroup 浅灰底色字母分组头（支持吸顶），长按弹出删除好友二次确认弹窗
+// - 右侧叠加原生 AlphabetIndexer（A–Z #），支持悬浮字母气泡与滑动/点击平滑跳转
 
 import { emKit } from '../core/EmKit';
 import { emKitSdk } from '../core/EmKitSdk';
@@ -15,6 +16,12 @@ import {
   ContactRemoveInput,
 } from '../catalog/Catalog';
 import { EmColors, emAvatarColor, emAvatarInitial } from '../theme/EmTheme';
+import {
+  CONTACT_INDEX_LETTERS,
+  ContactLetterGroup,
+  contactDisplayName,
+  groupContactsByLetter,
+} from './ContactIndex';
 
 /**
  * ContactListPage — 通讯录组件（可嵌入宿主 Tab，也可独立推入）
@@ -30,16 +37,33 @@ export struct ContactListPage {
   /** 点击联系人回调 */
   onSelectContact?: (user: User) => void = undefined;
 
+  /** 原始好友列表 */
   @State private _contacts: User[] = [];
+  /** 过滤并按 A–Z 分组后的好友分组列表 */
+  @State private _groups: ContactLetterGroup[] = [];
+  /** 当前过滤后的好友总数 */
+  @State private _filteredCount: number = 0;
+  /** 待处理的好友申请红点数量 */
   @State private _pendingCount: number = 0;
+  /** 顶部搜索关键字 */
   @State private _searchKeyword: string = '';
+  /** 右侧 AlphabetIndexer 当前高亮下标 */
+  @State private _selectedIndexerIndex: number = 0;
+
+  /** 好友列表滚动控制器（用于右侧索引平滑跳转） */
+  private _listScroller: ListScroller = new ListScroller();
+  /** 好友列表数据层取消订阅句柄 */
   private _unsubContacts: (() => void) | null = null;
+  /** 好友申请数据层取消订阅句柄 */
   private _unsubRequests: (() => void) | null = null;
 
   aboutToAppear(): void {
+    // 订阅好友列表变更并重建字母分组
     this._unsubContacts = emKitSdk.dataLayer.subscribeContacts((items: User[]): void => {
       this._contacts = items;
+      this._rebuildGroups();
     });
+    // 订阅好友申请列表变更并统计待处理数量
     this._unsubRequests = emKitSdk.dataLayer.subscribeContactRequests((reqs: ContactRequest[]): void => {
       let cnt = 0;
       for (let i = 0; i < reqs.length; i++) {
@@ -49,44 +73,66 @@ export struct ContactListPage {
       }
       this._pendingCount = cnt;
     });
+    // 触发一次好友列表加载
     emKit.run(Ops.contactLoadList, undefined).catch((): void => {});
   }
 
   aboutToDisappear(): void {
+    // 清理好友列表订阅，避免页面销毁后泄漏
     if (this._unsubContacts !== null) {
       this._unsubContacts();
       this._unsubContacts = null;
     }
+    // 清理好友申请订阅
     if (this._unsubRequests !== null) {
       this._unsubRequests();
       this._unsubRequests = null;
     }
   }
 
-  /** 获取联系人显示名称 */
+  /** 获取联系人显示名称（优先 nickname，无昵称回退 userId） */
   private _displayName(user: User): string {
-    if (user.nickname !== undefined && user.nickname.length > 0) {
-      return user.nickname;
-    }
-    return user.userId;
+    return contactDisplayName(user);
   }
 
-  /** 按搜索关键字过滤好友列表 */
-  private _filteredContacts(): User[] {
+  /** 按当前搜索关键字过滤好友并重新生成 A–Z 分组 */
+  private _rebuildGroups(): void {
     const kw = this._searchKeyword.trim().toLowerCase();
-    if (kw.length === 0) {
-      return this._contacts;
+    let filtered: User[] = this._contacts;
+    if (kw.length > 0) {
+      const matched: User[] = [];
+      for (let i = 0; i < this._contacts.length; i++) {
+        const u = this._contacts[i];
+        const nick = this._displayName(u).toLowerCase();
+        const id = u.userId.toLowerCase();
+        if (nick.indexOf(kw) >= 0 || id.indexOf(kw) >= 0) {
+          matched.push(u);
+        }
+      }
+      filtered = matched;
     }
-    const result: User[] = [];
-    for (let i = 0; i < this._contacts.length; i++) {
-      const u = this._contacts[i];
-      const nick = this._displayName(u).toLowerCase();
-      const id = u.userId.toLowerCase();
-      if (nick.indexOf(kw) >= 0 || id.indexOf(kw) >= 0) {
-        result.push(u);
+    const groups = groupContactsByLetter(filtered);
+    this._groups = groups;
+    this._filteredCount = filtered.length;
+    // 若存在有效分组，将右侧索引初始定位到首个分组字母
+    if (groups.length > 0) {
+      const firstIdx = CONTACT_INDEX_LETTERS.indexOf(groups[0].letter);
+      if (firstIdx >= 0) {
+        this._selectedIndexerIndex = firstIdx;
+      }
+    } else {
+      this._selectedIndexerIndex = 0;
+    }
+  }
+
+  /** 根据字母查找在当前分组数组中的下标（未命中返回 -1） */
+  private _findGroupIndexByLetter(letter: string): number {
+    for (let i = 0; i < this._groups.length; i++) {
+      if (this._groups[i].letter === letter) {
+        return i;
       }
     }
-    return result;
+    return -1;
   }
 
   /** 删除好友二次确认弹窗 */
@@ -111,6 +157,22 @@ export struct ContactListPage {
         },
       },
     });
+  }
+
+  /** 字母分组吸顶头部视图（浅灰底色 + 字母标题） */
+  @Builder
+  private _letterGroupHeader(letter: string) {
+    Row() {
+      Text(letter)
+        .fontSize(12)
+        .fontWeight(FontWeight.Bold)
+        .fontColor(EmColors.muted)
+    }
+    .width('100%')
+    .height(26)
+    .padding({ left: 16, right: 28 })
+    .backgroundColor(EmColors.bg)
+    .alignItems(VerticalAlign.Center)
   }
 
   build() {
@@ -155,6 +217,7 @@ export struct ContactListPage {
           .padding({ left: 0, right: 0 })
           .onChange((v: string) => {
             this._searchKeyword = v;
+            this._rebuildGroups();
           })
         if (this._searchKeyword.length > 0) {
           Text('✕')
@@ -163,6 +226,7 @@ export struct ContactListPage {
             .padding({ left: 6, right: 4 })
             .onClick(() => {
               this._searchKeyword = '';
+              this._rebuildGroups();
             })
         }
       }
@@ -268,9 +332,9 @@ export struct ContactListPage {
       .width('100%')
       .backgroundColor(EmColors.surface)
 
-      // 分组提示条
+      // 好友总数与操作提示条
       Row() {
-        Text('好友列表 (' + String(this._filteredContacts().length) + ')')
+        Text('好友列表 (' + String(this._filteredCount) + ')')
           .fontSize(12)
           .fontColor(EmColors.muted)
         Blank()
@@ -279,11 +343,11 @@ export struct ContactListPage {
           .fontColor(EmColors.muted)
       }
       .width('100%')
-      .padding({ left: 16, right: 16, top: 10, bottom: 6 })
+      .padding({ left: 16, right: 16, top: 8, bottom: 4 })
       .backgroundColor(EmColors.bg)
 
-      // 好友列表
-      if (this._filteredContacts().length === 0) {
+      // 好友分组列表 + 右侧 A–Z 侧滑索引叠加区
+      if (this._groups.length === 0) {
         Column({ space: 6 }) {
           Text(this._searchKeyword.trim().length > 0 ? '未找到匹配联系人' : '暂无好友')
             .fontSize(15)
@@ -299,58 +363,110 @@ export struct ContactListPage {
         .justifyContent(FlexAlign.Center)
         .backgroundColor(EmColors.bg)
       } else {
-        List() {
-          ForEach(this._filteredContacts(), (user: User) => {
-            ListItem() {
-              Row({ space: 12 }) {
-                Stack() {
-                  Text(emAvatarInitial(this._displayName(user)))
-                    .fontSize(16)
-                    .fontWeight(FontWeight.Bold)
-                    .fontColor(EmColors.surface)
-                }
-                .width(42)
-                .height(42)
-                .borderRadius(11)
-                .backgroundColor(emAvatarColor(user.userId))
+        Stack({ alignContent: Alignment.End }) {
+          // 字母分组好友列表（支持吸顶分组头与滚动双向联动）
+          List({ scroller: this._listScroller }) {
+            ForEach(this._groups, (group: ContactLetterGroup) => {
+              ListItemGroup({ header: this._letterGroupHeader(group.letter) }) {
+                ForEach(group.contacts, (user: User) => {
+                  ListItem() {
+                    Row({ space: 12 }) {
+                      // 彩色圆角头像
+                      Stack() {
+                        Text(emAvatarInitial(this._displayName(user)))
+                          .fontSize(16)
+                          .fontWeight(FontWeight.Bold)
+                          .fontColor(EmColors.surface)
+                      }
+                      .width(42)
+                      .height(42)
+                      .borderRadius(11)
+                      .backgroundColor(emAvatarColor(user.userId))
 
-                Column({ space: 3 }) {
-                  Text(this._displayName(user))
-                    .fontSize(16)
-                    .fontWeight(FontWeight.Medium)
-                    .fontColor(EmColors.ink)
-                    .maxLines(1)
-                  Text('@' + user.userId)
-                    .fontSize(12)
-                    .fontColor(EmColors.muted)
-                    .maxLines(1)
-                }
-                .alignItems(HorizontalAlign.Start)
-                .layoutWeight(1)
+                      // 联系人昵称与账号 ID
+                      Column({ space: 3 }) {
+                        Text(this._displayName(user))
+                          .fontSize(16)
+                          .fontWeight(FontWeight.Medium)
+                          .fontColor(EmColors.ink)
+                          .maxLines(1)
+                        Text('@' + user.userId)
+                          .fontSize(12)
+                          .fontColor(EmColors.muted)
+                          .maxLines(1)
+                      }
+                      .alignItems(HorizontalAlign.Start)
+                      .layoutWeight(1)
+                    }
+                    .width('100%')
+                    // 右侧留出 28vp 给 AlphabetIndexer，防止长文案遮挡
+                    .padding({ left: 16, right: 28, top: 11, bottom: 11 })
+                    .backgroundColor(EmColors.surface)
+                    .onClick(() => {
+                      const payload: ContactTapPayload = { userId: user.userId };
+                      emKit.intents.emit(Intents.contactTap, payload);
+                      if (this.onSelectContact !== undefined) {
+                        this.onSelectContact(user);
+                      }
+                    })
+                    .gesture(
+                      LongPressGesture({ repeat: false })
+                        .onAction(() => {
+                          this._confirmRemoveContact(user);
+                        })
+                    )
+                  }
+                }, (u: User): string => u.userId + '_' + (u.nickname ?? ''))
               }
-              .width('100%')
-              .padding({ left: 16, right: 16, top: 11, bottom: 11 })
-              .backgroundColor(EmColors.surface)
-              .onClick(() => {
-                const payload: ContactTapPayload = { userId: user.userId };
-                emKit.intents.emit(Intents.contactTap, payload);
-                if (this.onSelectContact !== undefined) {
-                  this.onSelectContact(user);
-                }
-              })
-              .gesture(
-                LongPressGesture({ repeat: false })
-                  .onAction(() => {
-                    this._confirmRemoveContact(user);
-                  })
-              )
+              .divider({ strokeWidth: 0.5, color: EmColors.line, startMargin: 70, endMargin: 28 })
+            }, (g: ContactLetterGroup): string => g.letter + '_' + String(g.contacts.length))
+          }
+          .sticky(StickyStyle.Header)
+          .width('100%')
+          .height('100%')
+          .backgroundColor(EmColors.bg)
+          .onScrollIndex((start: number) => {
+            // 列表滚动时同步更新右侧索引高亮字母
+            if (start >= 0 && start < this._groups.length) {
+              const currentLetter = this._groups[start].letter;
+              const letterIdx = CONTACT_INDEX_LETTERS.indexOf(currentLetter);
+              if (letterIdx >= 0 && letterIdx !== this._selectedIndexerIndex) {
+                this._selectedIndexerIndex = letterIdx;
+              }
             }
-          }, (u: User): string => u.userId)
+          })
+
+          // 右侧原生 A–Z # 侧滑字母索引条（带悬浮气泡提示与平滑滚动）
+          AlphabetIndexer({
+            arrayValue: CONTACT_INDEX_LETTERS,
+            selected: this._selectedIndexerIndex,
+          })
+            .usingPopup(true)
+            .selectedColor(Color.White)
+            .selectedBackgroundColor('#0E8A78')
+            .color(EmColors.muted)
+            .font({ size: 11, weight: FontWeight.Medium })
+            .selectedFont({ size: 11, weight: FontWeight.Bold })
+            .popupColor('#0E8A78')
+            .popupBackground(EmColors.surface)
+            .popupFont({ size: 22, weight: FontWeight.Bold })
+            .itemSize(16)
+            .alignStyle(IndexerAlign.Right)
+            .margin({ right: 2 })
+            .onSelect((index: number) => {
+              // 同步选中状态并平滑滚动到目标字母分组
+              this._selectedIndexerIndex = index;
+              if (index >= 0 && index < CONTACT_INDEX_LETTERS.length) {
+                const targetLetter = CONTACT_INDEX_LETTERS[index];
+                const groupIndex = this._findGroupIndexByLetter(targetLetter);
+                if (groupIndex >= 0) {
+                  this._listScroller.scrollToIndex(groupIndex, true);
+                }
+              }
+            })
         }
-        .divider({ strokeWidth: 0.5, color: EmColors.line, startMargin: 70, endMargin: 16 })
         .width('100%')
         .layoutWeight(1)
-        .backgroundColor(EmColors.bg)
       }
     }
     .width('100%')

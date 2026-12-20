@@ -1,4 +1,4 @@
-// @emkit/harmony 公开 API 入口（v0.3.2 富媒体气泡与时间分组升级版）
+// @emkit/harmony 公开 API 入口（v0.3.4 通讯录中文 A–Z 字母分组与侧滑索引版）
 
 // 主题与视觉工具
 export { EmColors, emAvatarColor, emAvatarInitial, emFormatTime, emFormatMessageTime } from './theme/EmTheme';
@@ -57,6 +57,13 @@ export { ComposerPlusPanel } from './pages/ComposerPlusPanel';
 export { ConversationListPage } from './pages/ConversationListPage';
 export { ChatPage, ChatPageBuilder } from './pages/ChatPage';
 export { ContactListPage } from './pages/ContactListPage';
+export {
+  CONTACT_INDEX_LETTERS,
+  ContactLetterGroup,
+  contactDisplayName,
+  contactIndexLetter,
+  groupContactsByLetter,
+} from './pages/ContactIndex';
 export { ContactRequestListPage, ContactRequestListPageBuilder } from './pages/ContactRequestListPage';
 export { AddContactPage, AddContactPageBuilder } from './pages/AddContactPage';
 export { UserProfilePage, UserProfilePageBuilder } from './pages/UserProfilePage';
