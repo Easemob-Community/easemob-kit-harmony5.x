@@ -145,8 +145,8 @@
   "name": "entry",
   "version": "1.0.0",
   "dependencies": {
-    "@easemob/chatsdk": "file:../../easemob-uikit-harmony5.x/libs/chatsdk-5.2.0.har",
-    "@emkit/harmony": "file:../../easemob-uikit-harmony5.x/emkit"
+    "@easemob/chatsdk": "file:../../easemob-kit-harmony5.x/libs/chatsdk-5.2.0.har",
+    "@emkit/harmony": "file:../../easemob-kit-harmony5.x/emkit"
   }
 }
 ```
