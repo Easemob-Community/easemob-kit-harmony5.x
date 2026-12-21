@@ -1,5 +1,28 @@
 # 变更日志 (CHANGELOG)
 
+## [0.4.3] - 2026-12-21
+
+- **修改人**：鸿蒙端头像实时渲染与定制化文档工程师（Antigravity）
+- **修改时间**：2026-12-21
+- **修改版本**：`0.4.3`
+- **版本说明**：补齐消息气泡、会话列表与通讯录真实头像（`avatarUrl`）与昵称（`nickname`）按需拉取和实时响应式渲染，新增第 1 档主题 Token 运行时覆写 API，并在鸿蒙模拟器上完成 4 张深度定制效果实拍截图与 `docs/customization.md` 对比文档升级。
+- **变更内容**：
+  - **统一真实头像组件与第 1 档主题 Token 覆写（`EmAvatar.ets`、`EmTheme.ets`、`Index.ets`）**：
+    - 新增可复用 `EmAvatar` 组件，优先加载真实圆角 `Image(avatarUrl)`，通过 `@Watch` 响应 URL 变更，在加载中或加载失败时平滑回退彩色首字占位；
+    - `EmTheme.ets` 新增 `EmRadius`、`EmThemeTokens`、`applyEmTheme` 与 `resetEmTheme`，支持宿主一键覆写品牌主色与气泡/头像/卡片/按钮圆角。
+  - **数据层与 SDK 批量资料按需拉取与响应式刷新（`DataLayer.ets`、`EmKitSdk.ets`）**：
+    - `DataLayer` 新增用户资料缓存版本号 `_userVersion`、订阅接口 `subscribeUsers` 及增量合并逻辑；`upsertUsers` 同步更新联系人与单聊会话的昵称/头像并递增版本号触发界面实时重绘；
+    - `EmKitSdk` 新增 `ensureUsersLoaded(userIds)`，带并发去重与重复请求防抖，优先调用宿主 `userInfoProvider`、缺失时自动回退环信 SDK `userInfoManager().fetchUserInfoById`（每批最多 100 个）批量拉取并写回 `DataLayer`。
+  - **聊天页 / 会话列表 / 通讯录 / Demo 资料实时渲染（`ChatPage.ets`、`ConversationListPage.ets`、`ContactListPage.ets`、`demoAuthService.ets`、`demo/entry/src/main/ets/pages/Index.ets`）**：
+    - `ChatPage` 订阅 `subscribeUsers`，进入会话或消息列表变化时自动批量拉取缺失发送者（含当前登录用户与单聊对端）资料；消息气泡头像、群聊发送者昵称、单聊标题栏、名片气泡与表情回应成员详情全部优先渲染真实头像与中文昵称；
+    - `ConversationListPage` 与 `ContactListPage` 同步接入 `EmAvatar` 与 `subscribeUsers` 实时刷新；
+    - `demo/` 支持在「我的」页编辑并保存昵称、头像 URL 与签名，登录、刷新资料及保存修改后均立即写回 `emKitSdk.dataLayer.upsertUsers` 驱动聊天页即时刷新。
+  - **实拍 4 张深度定制效果截图并更新 `docs/customization.md`**：
+    - 在鸿蒙模拟器（`127.0.0.1:5555`）实拍并核验 `docs/images/custom/custom_01_theme_brand.png`（深海蓝 `#2563EB` + 14 圆角）、`custom_02_plus_actions.png`（`modifyActionList` 隐藏音视频并追加业务入口）、`custom_03_slots.png`（`chatBanner` 顶部横幅 + `messageBubbleBottom` 业务标签）及 `custom_04_custom_renderer.png`（收发双方向位置静态地图卡片），并在 `docs/customization.md` 对应章节插入并排对比表格。
+  - **版本号迭代与构建验证**：
+    - 统一迭代 `emkit`、`emkit_reaction`、`emkit_thread`、`emkit_translate`、`demo` 版本号至 `0.4.3`（`demo/AppScope/app.json5` `versionCode: 10`）；
+    - 验证根目录 `hvigorw assembleHar --no-daemon` 与 `demo/` 下 `hvigorw assembleHap --no-daemon` 均零报错通过。
+
 ## [0.4.2] - 2026-12-21
 
 - **修改人**：鸿蒙端分层边界调整工程师（Antigravity）

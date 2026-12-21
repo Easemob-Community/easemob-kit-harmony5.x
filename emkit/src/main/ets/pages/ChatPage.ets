@@ -53,7 +53,8 @@ import {
 } from '../catalog/Catalog';
 import { ChatPageParam } from './PageParams';
 import { ComposerPlusPanel } from './ComposerPlusPanel';
-import { EmColors, emAvatarColor, emAvatarInitial, emFormatMessageTime } from '../theme/EmTheme';
+import { EmAvatar } from '../components/EmAvatar';
+import { EmColors, EmRadius, emAvatarColor, emAvatarInitial, emFormatMessageTime } from '../theme/EmTheme';
 
 @Builder
 function emptySlotBuilder() {}
@@ -262,9 +263,12 @@ export struct ChatPage {
   @State private _reactionDetailReq: ReactionDetailRequest | null = null;
   @State private _reactionDetailUsers: string[] = [];
   @State private _loadingReactionDetail: boolean = false;
+  /** 用户资料缓存版本号（资料更新时驱动头像与昵称即时刷新） */
+  @State private _profileVersion: number = 0;
 
   private _listScroller: Scroller = new Scroller();
   private _unsub: (() => void) | null = null;
+  private _unsubUsers: (() => void) | null = null;
   private _unsubUpload: (() => void) | null = null;
   private _unsubMultiSelect: (() => void) | null = null;
   private _unsubScroll: (() => void) | null = null;
@@ -305,12 +309,20 @@ export struct ChatPage {
       this._openReactionDetail(req);
     });
 
+    // 订阅用户资料缓存变更，驱动气泡头像、发送者昵称与单聊标题栏实时刷新
+    this._unsubUsers = emKitSdk.dataLayer.subscribeUsers((ver: number): void => {
+      this._profileVersion = ver;
+      this._refreshSingleTitle();
+    });
+
     this._unsub = emKitSdk.dataLayer.subscribeMessages(
       this._convType,
       this._conversationId,
       (items: Message[]): void => {
         const prevLen = this._messages.length;
         this._messages = items;
+        // 针对消息列表中的发送者与当前登录用户批量触发缺失资料拉取
+        this._requestMissingProfiles(items);
         if (items.length > 0 && items.length >= prevLen) {
           setTimeout((): void => {
             this._listScroller.scrollToIndex(items.length - 1);
@@ -318,6 +330,9 @@ export struct ChatPage {
         }
       }
     );
+
+    // 进入聊天页立即对当前用户与会话对象触发缺失资料拉取
+    this._requestMissingProfiles(this._messages);
 
     const histIn: MessageLoadHistoryInput = {
       conversationId: this._conversationId,
@@ -345,6 +360,10 @@ export struct ChatPage {
     if (this._unsub !== null) {
       this._unsub();
       this._unsub = null;
+    }
+    if (this._unsubUsers !== null) {
+      this._unsubUsers();
+      this._unsubUsers = null;
     }
     if (this._unsubUpload !== null) {
       this._unsubUpload();
@@ -838,6 +857,61 @@ export struct ChatPage {
     return msg.from.length > 0 ? msg.from : this._conversationId;
   }
 
+  /** 根据用户 ID 读取展示昵称（优先 user.nickname，回退 userId） */
+  private _senderDisplayName(uid: string): string {
+    if (uid.length === 0) {
+      return '';
+    }
+    const user = emKitSdk.dataLayer.getUser(uid);
+    if (user !== undefined && user.nickname !== undefined && user.nickname.length > 0) {
+      return user.nickname;
+    }
+    return uid;
+  }
+
+  /** 根据用户 ID 读取头像 URL（无头像时返回空串，由 EmAvatar 回退彩色首字占位） */
+  private _senderAvatarUrl(uid: string): string {
+    if (uid.length === 0) {
+      return '';
+    }
+    const user = emKitSdk.dataLayer.getUser(uid);
+    if (user !== undefined && user.avatarUrl !== undefined && user.avatarUrl.length > 0) {
+      return user.avatarUrl;
+    }
+    return '';
+  }
+
+  /** 单聊模式下若对端昵称已写入数据层，自动同步顶部导航标题 */
+  private _refreshSingleTitle(): void {
+    if (this._convType !== ConversationType.Single || this._conversationId.length === 0) {
+      return;
+    }
+    const peer = emKitSdk.dataLayer.getUser(this._conversationId);
+    if (peer !== undefined && peer.nickname !== undefined && peer.nickname.length > 0) {
+      this._title = peer.nickname;
+    }
+  }
+
+  /** 批量触发当前会话缺失发送者资料（含当前登录用户与单聊对端）的按需拉取 */
+  private _requestMissingProfiles(messages: Message[]): void {
+    const ids: string[] = [];
+    if (emKitSdk.currentUserId.length > 0) {
+      ids.push(emKitSdk.currentUserId);
+    }
+    if (this._convType === ConversationType.Single && this._conversationId.length > 0) {
+      ids.push(this._conversationId);
+    }
+    for (let i = 0; i < messages.length; i++) {
+      const sender = messages[i].from;
+      if (sender.length > 0) {
+        ids.push(sender);
+      }
+    }
+    if (ids.length > 0) {
+      emKitSdk.ensureUsersLoaded(ids).catch((): void => {});
+    }
+  }
+
   /** 触发消息长按菜单与命名意图 */
   private _onBubbleLongPress(msg: Message): void {
     this._selectedMsg = msg;
@@ -1171,8 +1245,8 @@ export struct ChatPage {
     .padding({ left: 13, right: 13 })
     .borderRadius(
       msg.direction === MessageDirection.Send
-        ? { topLeft: 14, topRight: 4, bottomLeft: 14, bottomRight: 14 }
-        : { topLeft: 4, topRight: 14, bottomLeft: 14, bottomRight: 14 }
+        ? { topLeft: EmRadius.bubble, topRight: 4, bottomLeft: EmRadius.bubble, bottomRight: EmRadius.bubble }
+        : { topLeft: 4, topRight: EmRadius.bubble, bottomLeft: EmRadius.bubble, bottomRight: EmRadius.bubble }
     )
     .backgroundColor(msg.direction === MessageDirection.Send ? EmColors.brand : EmColors.surface)
     .border(
@@ -1247,16 +1321,14 @@ export struct ChatPage {
   private _userCardBubble(msg: Message) {
     Column({ space: 0 }) {
       Row({ space: 10 }) {
-        Stack({ alignContent: Alignment.Center }) {
-          Text(emAvatarInitial(msg.card?.nickname ?? msg.card?.userId ?? '名'))
-            .fontSize(15)
-            .fontWeight(FontWeight.Bold)
-            .fontColor(EmColors.surface)
-        }
-        .width(40)
-        .height(40)
-        .borderRadius(8)
-        .backgroundColor(emAvatarColor(msg.card?.userId ?? 'card'))
+        EmAvatar({
+          userId: msg.card?.userId ?? 'card',
+          displayName: msg.card?.nickname ?? msg.card?.userId ?? '名',
+          avatarUrl: msg.card?.avatarUrl ?? '',
+          avatarSize: 40,
+          radius: 8,
+          initialFontSize: 15,
+        })
 
         Column({ space: 2 }) {
           Text(msg.card?.nickname ?? msg.card?.userId ?? '用户')
@@ -1305,8 +1377,8 @@ export struct ChatPage {
     .padding({ left: 13, right: 13, top: 9, bottom: 9 })
     .borderRadius(
       msg.direction === MessageDirection.Send
-        ? { topLeft: 14, topRight: 4, bottomLeft: 14, bottomRight: 14 }
-        : { topLeft: 4, topRight: 14, bottomLeft: 14, bottomRight: 14 }
+        ? { topLeft: EmRadius.bubble, topRight: 4, bottomLeft: EmRadius.bubble, bottomRight: EmRadius.bubble }
+        : { topLeft: 4, topRight: EmRadius.bubble, bottomLeft: EmRadius.bubble, bottomRight: EmRadius.bubble }
     )
     .backgroundColor(msg.direction === MessageDirection.Send ? EmColors.brand : EmColors.surface)
     .border(
@@ -1411,18 +1483,16 @@ export struct ChatPage {
                       })
                     }
 
-                    // 接收方：左侧彩色圆角头像
+                    // 接收方：左侧圆角头像（优先展示真实 avatarUrl，失败回退彩色首字占位）
                     if (msg.direction === MessageDirection.Receive) {
-                      Stack() {
-                        Text(emAvatarInitial(this._avatarUserId(msg)))
-                          .fontSize(14)
-                          .fontWeight(FontWeight.Bold)
-                          .fontColor(EmColors.surface)
-                      }
-                      .width(38)
-                      .height(38)
-                      .borderRadius(10)
-                      .backgroundColor(emAvatarColor(this._avatarUserId(msg)))
+                      EmAvatar({
+                        userId: this._avatarUserId(msg),
+                        displayName: this._senderDisplayName(this._avatarUserId(msg)),
+                        avatarUrl: this._senderAvatarUrl(this._avatarUserId(msg)),
+                        avatarSize: 38,
+                        radius: EmRadius.avatar,
+                        initialFontSize: 14,
+                      })
                     }
 
                     // 发送方：左侧占位 + 状态指示 + SlotIds.messageStatus 多插件叠加
@@ -1456,7 +1526,7 @@ export struct ChatPage {
                     // 消息内容区（群聊接收方显示发送者昵称/ID + 气泡顶插槽 + 气泡内容 + 气泡底多插件插槽）
                     Column({ space: 4 }) {
                       if (msg.direction === MessageDirection.Receive && this._convType === ConversationType.Group) {
-                        Text(msg.from)
+                        Text(this._senderDisplayName(msg.from))
                           .fontSize(11)
                           .fontColor(EmColors.muted)
                           .padding({ left: 2 })
@@ -1498,18 +1568,17 @@ export struct ChatPage {
                     )
                     .constraintSize({ maxWidth: '72%' })
 
-                    // 发送方：右侧自己头像
+                    // 发送方：右侧自己头像（优先展示真实 avatarUrl，失败回退品牌底色首字占位）
                     if (msg.direction === MessageDirection.Send) {
-                      Stack() {
-                        Text(emAvatarInitial(this._avatarUserId(msg)))
-                          .fontSize(14)
-                          .fontWeight(FontWeight.Bold)
-                          .fontColor(EmColors.surface)
-                      }
-                      .width(38)
-                      .height(38)
-                      .borderRadius(10)
-                      .backgroundColor(EmColors.brand)
+                      EmAvatar({
+                        userId: this._avatarUserId(msg),
+                        displayName: this._senderDisplayName(this._avatarUserId(msg)),
+                        avatarUrl: this._senderAvatarUrl(this._avatarUserId(msg)),
+                        avatarSize: 38,
+                        radius: EmRadius.avatar,
+                        fallbackBg: EmColors.brand,
+                        initialFontSize: 14,
+                      })
                     }
 
                     // 接收方：右侧占位
@@ -1537,7 +1606,7 @@ export struct ChatPage {
                   }
                 })
               }
-            }, (msg: Message): string => getMessageKey(msg) + '_' + String(msg.editedAt ?? 0) + '_' + String(msg.reactions?.length ?? 0) + '_' + (msg.translation?.translatedText ?? '') + '_' + (msg.threadInfo?.threadId ?? ''))
+            }, (msg: Message): string => getMessageKey(msg) + '_p' + String(this._profileVersion) + '_' + String(msg.editedAt ?? 0) + '_' + String(msg.reactions?.length ?? 0) + '_' + (msg.translation?.translatedText ?? '') + '_' + (msg.threadInfo?.threadId ?? ''))
           }
           .width('100%')
           .layoutWeight(1)
@@ -1920,18 +1989,16 @@ export struct ChatPage {
                   ForEach(this._reactionDetailUsers, (uid: string) => {
                     ListItem() {
                       Row({ space: 10 }) {
-                        Stack({ alignContent: Alignment.Center }) {
-                          Text(emAvatarInitial(uid))
-                            .fontSize(12)
-                            .fontWeight(FontWeight.Bold)
-                            .fontColor(EmColors.surface)
-                        }
-                        .width(30)
-                        .height(30)
-                        .borderRadius(8)
-                        .backgroundColor(emAvatarColor(uid))
+                        EmAvatar({
+                          userId: uid,
+                          displayName: this._senderDisplayName(uid),
+                          avatarUrl: this._senderAvatarUrl(uid),
+                          avatarSize: 30,
+                          radius: 8,
+                          initialFontSize: 12,
+                        })
 
-                        Text(uid)
+                        Text(this._senderDisplayName(uid))
                           .fontSize(14)
                           .fontColor(EmColors.ink)
                       }

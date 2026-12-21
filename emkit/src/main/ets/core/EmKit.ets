@@ -248,7 +248,7 @@ class PluginApiProxy implements EmKitPluginApi {
  */
 export class EmKit {
   /** 当前 Kit 版本号（SemVer） */
-  static readonly VERSION: string = '0.4.2';
+  static readonly VERSION: string = '0.4.3';
 
   private _impls: Map<string, ErasedOpFn> = new Map();
   private _overrides: Map<string, ErasedOpFn> = new Map();

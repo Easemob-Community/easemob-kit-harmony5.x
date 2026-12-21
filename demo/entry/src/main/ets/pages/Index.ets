@@ -13,6 +13,7 @@ import {
   ADD_CONTACT_PAGE_NAME,
   ConversationListPage,
   ContactListPage,
+  EmAvatar,
   EmColors,
   emAvatarColor,
   emAvatarInitial,
@@ -161,9 +162,11 @@ struct Index {
 
   // 「我的」个人资料与编辑态
   @State private _myNickname: string = '';
+  @State private _myAvatarUrl: string = '';
   @State private _mySignature: string = '';
   @State private _editingProfile: boolean = false;
   @State private _draftNickname: string = '';
+  @State private _draftAvatarUrl: string = '';
   @State private _draftSignature: string = '';
   @State private _savingProfile: boolean = false;
 
@@ -177,8 +180,12 @@ struct Index {
         const resp = await fetchDemoToken(userId, self._passwordCache);
         self._sessionToken = resp.sessionToken !== undefined ? resp.sessionToken : '';
         const nick = resp.nickname !== undefined ? resp.nickname : '';
+        const avatar = resp.avatarUrl !== undefined ? resp.avatarUrl : '';
         self._myNickname = nick.length > 0 ? nick : userId;
+        self._myAvatarUrl = avatar;
         self._mySignature = resp.signature !== undefined ? resp.signature : '';
+        // 立即写回 DataLayer 用户缓存，确保聊天页发送方头像与昵称即时生效
+        self._syncSelfProfileToDataLayer(userId, self._myNickname, self._myAvatarUrl);
         return resp.token;
       },
       navAdapter: navAdapter,
@@ -483,7 +490,21 @@ struct Index {
     }, 2400);
   }
 
-  /** 从 server-demo 拉取最新个人资料（GET /api/me） */
+  /** 将当前用户最新昵称与头像立即写回 DataLayer，触发聊天页/会话列表/通讯录实时刷新 */
+  private _syncSelfProfileToDataLayer(userId: string, nickname: string, avatarUrl: string): void {
+    const uid = userId.trim();
+    if (uid.length === 0) {
+      return;
+    }
+    const selfUser: User = {
+      userId: uid,
+      nickname: nickname.length > 0 ? nickname : undefined,
+      avatarUrl: avatarUrl.length > 0 ? avatarUrl : undefined,
+    };
+    emKitSdk.dataLayer.upsertUsers([selfUser]);
+  }
+
+  /** 从 server-demo 拉取最新个人资料（GET /api/me）并同步写回 DataLayer */
   private async _refreshMyProfile(): Promise<void> {
     if (this._sessionToken.length === 0) {
       return;
@@ -491,7 +512,9 @@ struct Index {
     try {
       const me = await fetchMyProfile(this._sessionToken);
       this._myNickname = me.nickname.length > 0 ? me.nickname : me.easemobUserId;
+      this._myAvatarUrl = me.avatarUrl !== undefined ? me.avatarUrl : '';
       this._mySignature = me.signature;
+      this._syncSelfProfileToDataLayer(me.easemobUserId, this._myNickname, this._myAvatarUrl);
     } catch (_e) {
       // 忽略资料拉取失败
     }
@@ -527,6 +550,8 @@ struct Index {
         try {
           const updated = await updateMyProfile(this._sessionToken, nick, this._mySignature);
           this._myNickname = updated.nickname;
+          this._myAvatarUrl = updated.avatarUrl !== undefined ? updated.avatarUrl : this._myAvatarUrl;
+          this._syncSelfProfileToDataLayer(uid, this._myNickname, this._myAvatarUrl);
         } catch (_e) {
           // 昵称同步失败不阻断登录成功
         }
@@ -544,7 +569,7 @@ struct Index {
     }
   }
 
-  /** 保存个人昵称与签名（PATCH /api/me） */
+  /** 保存个人昵称、头像与签名（PATCH /api/me）并立即写回 DataLayer 触发聊天页即时刷新 */
   private async _saveProfile(): Promise<void> {
     if (this._sessionToken.length === 0) {
       this._showHint('当前未获取到会话凭证，请重新登录');
@@ -552,13 +577,21 @@ struct Index {
     }
     this._savingProfile = true;
     try {
+      const nextNick = this._draftNickname.trim();
+      const nextAvatar = this._draftAvatarUrl.trim();
+      const nextSig = this._draftSignature.trim();
       const updated = await updateMyProfile(
         this._sessionToken,
-        this._draftNickname.trim(),
-        this._draftSignature.trim()
+        nextNick,
+        nextSig,
+        nextAvatar
       );
       this._myNickname = updated.nickname.length > 0 ? updated.nickname : this._username;
+      this._myAvatarUrl = updated.avatarUrl !== undefined ? updated.avatarUrl : nextAvatar;
       this._mySignature = updated.signature;
+      // 立即同步写回 DataLayer 用户缓存，确保聊天页气泡头像与昵称即时刷新
+      const uid = emKitSdk.currentUserId.length > 0 ? emKitSdk.currentUserId : this._username;
+      this._syncSelfProfileToDataLayer(uid, this._myNickname, this._myAvatarUrl);
       this._editingProfile = false;
       this._showHint('个人资料已更新');
     } catch (e) {
@@ -911,16 +944,15 @@ struct Index {
           // 个人资料白底卡片
           Column({ space: 14 }) {
             Row({ space: 14 }) {
-              Stack() {
-                Text(emAvatarInitial(this._myNickname.length > 0 ? this._myNickname : this._username))
-                  .fontSize(24)
-                  .fontWeight(FontWeight.Bold)
-                  .fontColor(EmColors.surface)
-              }
-              .width(60)
-              .height(60)
-              .borderRadius(15)
-              .backgroundColor(emAvatarColor(this._username))
+              EmAvatar({
+                userId: this._username,
+                displayName: this._myNickname.length > 0 ? this._myNickname : this._username,
+                avatarUrl: this._myAvatarUrl,
+                avatarSize: 60,
+                radius: 15,
+                fallbackBg: emAvatarColor(this._username),
+                initialFontSize: 24,
+              })
 
               Column({ space: 4 }) {
                 Text(this._myNickname.length > 0 ? this._myNickname : this._username)
@@ -951,6 +983,7 @@ struct Index {
               .onClick(() => {
                 if (!this._editingProfile) {
                   this._draftNickname = this._myNickname.length > 0 ? this._myNickname : this._username;
+                  this._draftAvatarUrl = this._myAvatarUrl;
                   this._draftSignature = this._mySignature;
                 }
                 this._editingProfile = !this._editingProfile;
@@ -984,6 +1017,24 @@ struct Index {
                   .borderRadius(10)
                   .onChange((v: string) => {
                     this._draftNickname = v;
+                  })
+              }
+              .width('100%')
+
+              Column({ space: 6 }) {
+                Text('头像 URL（选填）')
+                  .fontSize(13)
+                  .fontColor(EmColors.muted)
+                  .alignSelf(ItemAlign.Start)
+                TextInput({ placeholder: '输入头像图片地址（http/https）', text: this._draftAvatarUrl })
+                  .width('100%')
+                  .height(42)
+                  .fontSize(14)
+                  .fontColor(EmColors.ink)
+                  .backgroundColor(EmColors.bg)
+                  .borderRadius(10)
+                  .onChange((v: string) => {
+                    this._draftAvatarUrl = v;
                   })
               }
               .width('100%')

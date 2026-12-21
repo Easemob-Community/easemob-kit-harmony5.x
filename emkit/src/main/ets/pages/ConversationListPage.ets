@@ -18,7 +18,8 @@ import {
   ConversationSetMutedInput,
   ConversationDeleteInput,
 } from '../catalog/Catalog';
-import { EmColors, emAvatarColor, emAvatarInitial, emFormatTime } from '../theme/EmTheme';
+import { EmAvatar } from '../components/EmAvatar';
+import { EmColors, EmRadius, emFormatTime } from '../theme/EmTheme';
 
 /** 默认空插槽构建器 */
 @Builder
@@ -41,11 +42,27 @@ export struct ConversationListPage {
   @State private _conversations: Conversation[] = [];
   @State private _searchKeyword: string = '';
   @State private _activeActionConv: Conversation | null = null;
+  /** 用户资料缓存版本号（资料更新时驱动会话头像与昵称即时刷新） */
+  @State private _profileVersion: number = 0;
   private _unsub: (() => void) | null = null;
+  private _unsubUsers: (() => void) | null = null;
 
   aboutToAppear(): void {
+    this._unsubUsers = emKitSdk.dataLayer.subscribeUsers((ver: number): void => {
+      this._profileVersion = ver;
+    });
     this._unsub = emKitSdk.dataLayer.subscribeConversations((items: Conversation[]): void => {
       this._conversations = items;
+      // 批量触发单聊会话对象的缺失资料拉取
+      const singleIds: string[] = [];
+      for (let i = 0; i < items.length; i++) {
+        if (items[i].type === ConversationType.Single && items[i].conversationId.length > 0) {
+          singleIds.push(items[i].conversationId);
+        }
+      }
+      if (singleIds.length > 0) {
+        emKitSdk.ensureUsersLoaded(singleIds).catch((): void => {});
+      }
     });
     // 尝试拉取最新会话列表
     const loadInput: ConversationLoadListInput = {};
@@ -57,14 +74,35 @@ export struct ConversationListPage {
       this._unsub();
       this._unsub = null;
     }
+    if (this._unsubUsers !== null) {
+      this._unsubUsers();
+      this._unsubUsers = null;
+    }
   }
 
-  /** 获取会话展示标题 */
+  /** 获取会话展示标题（单聊优先读取用户缓存昵称，其次会话名称，最后回退 conversationId） */
   private _displayName(conv: Conversation): string {
+    if (conv.type === ConversationType.Single) {
+      const u = emKitSdk.dataLayer.getUser(conv.conversationId);
+      if (u !== undefined && u.nickname !== undefined && u.nickname.length > 0) {
+        return u.nickname;
+      }
+    }
     if (conv.name !== undefined && conv.name.length > 0) {
       return conv.name;
     }
     return conv.conversationId;
+  }
+
+  /** 获取会话头像 URL（单聊优先读取用户缓存 avatarUrl，其次会话 avatarUrl） */
+  private _avatarUrl(conv: Conversation): string {
+    if (conv.type === ConversationType.Single) {
+      const u = emKitSdk.dataLayer.getUser(conv.conversationId);
+      if (u !== undefined && u.avatarUrl !== undefined && u.avatarUrl.length > 0) {
+        return u.avatarUrl;
+      }
+    }
+    return conv.avatarUrl !== undefined ? conv.avatarUrl : '';
   }
 
   /** 获取最新消息预览文案 */
@@ -219,18 +257,17 @@ export struct ConversationListPage {
             ForEach(this._filteredConversations(), (conv: Conversation) => {
               ListItem() {
                 Row({ space: 12 }) {
-                  // 圆角彩色头像 + 未读红点角标
+                  // 圆角头像（优先展示真实 avatarUrl，失败回退彩色首字占位）+ 未读红点角标
                   Stack({ alignContent: Alignment.TopEnd }) {
-                    Stack() {
-                      Text(conv.type === ConversationType.Group ? '群' : emAvatarInitial(this._displayName(conv)))
-                        .fontSize(17)
-                        .fontWeight(FontWeight.Bold)
-                        .fontColor(EmColors.surface)
-                    }
-                    .width(46)
-                    .height(46)
-                    .borderRadius(12)
-                    .backgroundColor(emAvatarColor(conv.conversationId))
+                    EmAvatar({
+                      userId: conv.conversationId,
+                      displayName: this._displayName(conv),
+                      avatarUrl: this._avatarUrl(conv),
+                      avatarSize: 46,
+                      radius: EmRadius.convAvatar,
+                      initialFontSize: 17,
+                      fallbackText: conv.type === ConversationType.Group ? '群' : '',
+                    })
 
                     if (conv.unreadCount > 0) {
                       Text(conv.unreadCount > 99 ? '99+' : String(conv.unreadCount))
@@ -321,7 +358,7 @@ export struct ConversationListPage {
                     })
                 )
               }
-            }, (conv: Conversation): string => conv.type + ':' + conv.conversationId)
+            }, (conv: Conversation): string => conv.type + ':' + conv.conversationId + '_p' + String(this._profileVersion))
           }
           .divider({ strokeWidth: 0.5, color: EmColors.line, startMargin: 74, endMargin: 16 })
           .width('100%')

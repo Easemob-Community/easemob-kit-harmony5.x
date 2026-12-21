@@ -72,6 +72,7 @@ interface CredentialsBody {
 interface UpdateProfileBody {
   nickname: string;
   signature: string;
+  avatarUrl?: string;
 }
 
 /** 消息举报请求体 */
@@ -197,12 +198,13 @@ export async function fetchMyProfile(sessionToken: string): Promise<DemoUserProf
 }
 
 /**
- * 更新当前登录用户的昵称与个人签名（PATCH /api/me）
+ * 更新当前登录用户的昵称、头像 URL 与个人签名（PATCH /api/me）
  */
 export async function updateMyProfile(
   sessionToken: string,
   nickname: string,
-  signature: string
+  signature: string,
+  avatarUrl?: string
 ): Promise<DemoUserProfile> {
   const req = http.createHttp();
   try {
@@ -214,6 +216,9 @@ export async function updateMyProfile(
       nickname: nickname,
       signature: signature,
     };
+    if (avatarUrl !== undefined) {
+      body.avatarUrl = avatarUrl;
+    }
     const opts: http.HttpRequestOptions = {
       method: http.RequestMethod.POST,
       header: header as Object,

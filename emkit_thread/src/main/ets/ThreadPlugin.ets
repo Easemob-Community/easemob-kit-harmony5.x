@@ -94,7 +94,7 @@ function threadEntryBottomBuilder(ctx: MessageSlotContext) {
 export function createThreadPlugin(): EmKitPlugin {
   const plugin: EmKitPlugin = {
     id: 'plugin.thread',
-    version: '0.4.2',
+    version: '0.4.3',
     requiresKitVersion: '0.4.0',
     install: (api: EmKitPluginApi): void => {
       // 1. 动态注册两个话题页面构建器（宿主 EmKitPageBuilder 自动分发，无需反向依赖）

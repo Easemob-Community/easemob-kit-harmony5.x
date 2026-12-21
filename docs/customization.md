@@ -1,6 +1,6 @@
 # `@emkit/harmony` 深度自定义与扩展开发指南
 
-本文档系统介绍环信 UIKit 5.x 鸿蒙端（`@emkit/harmony` `0.4.0`）的全部扩展机制。所有代码示例均严格遵循 ArkTS 静态类型规范（不使用 `any`），可直接参考落地。
+本文档系统介绍环信 UIKit 5.x 鸿蒙端（`@emkit/harmony` `0.4.3`）的全部扩展机制。所有代码示例均严格遵循 ArkTS 静态类型规范（不使用 `any`），可直接参考落地。
 
 > **v0.4.0 扩展点升级说明**：
 > - 所有 `SlotIds`（`chat.banner` / `composer.top` / `composer.bottom` / `message.bubbleTop` / `message.bubbleBottom` / `message.status` / `conversation.itemTrailing`）均已支持通过 `registerChatSlot` / `registerMessageSlot` / `registerConversationSlot` 注册**多个有序 `@Builder` 渲染器叠加渲染**，同一插槽上多个插件（如表情回应 + 群话题 + 译文卡片）按 `order` 升序共同展示、互不覆盖。
@@ -29,7 +29,7 @@
 
 | 档位 | 定制维度 | 核心 API | 典型场景 |
 | :---: | :--- | :--- | :--- |
-| **第 1 档** | 主题色板与视觉工具 | `EmColors`、`emAvatarColor`、`emAvatarInitial`、`emFormatTime`、`emFormatMessageTime` | 宿主页面与 UIKit 保持翡翠绿 `#0E8A78` 视觉一致、统一头像与时间风格 |
+| **第 1 档** | 主题色板、圆角与视觉工具 | `EmColors`、`EmRadius`、`applyEmTheme`、`resetEmTheme`、`EmAvatar`、`emAvatarColor`、`emAvatarInitial`、`emFormatTime`、`emFormatMessageTime` | 一键覆写品牌主色与气泡/头像圆角、复用真实头像回退组件，保证宿主与 UIKit 视觉统一 |
 | **第 2 档** | 集中配置与内置开关 | `emKitSdk.setup(client, config)`（`KitConfig`） | 开关内置插件（`enableBuiltinPlugins`）、注入 `userInfoProvider` / `plugins` / `navAdapter` |
 | **第 3 档** | 菜单与面板动作定制 | `emKit.registerAction`、`emKit.modifyActionList`、`emKit.getActions` | 在加号面板、消息长按菜单、会话长按菜单中增删改排序动作项 |
 | **第 4 档** | 自定义动作呈现器 | `emKit.getActions(ActionListIds.*)` + 宿主自绘 ArkUI 容器 + `action.perform()` | 将加号面板、长按菜单替换为宿主自定义样式弹窗，业务逻辑仍由 UIKit 执行 |
@@ -66,11 +66,31 @@
 | `EmColors.dangerSoft` | `#FDECEC` | 危险按钮浅红边框/底色 |
 | `EmColors.amber` / `indigo` / `rose` | `#C97A16` / `#4A5BB5` / `#C2486A` | 入口图标与彩色头像辅助色 |
 
-此外，还可直接使用以下工具函数：
+此外，还可直接使用以下工具函数与第 1 档运行时主题覆写 API：
+- `applyEmTheme(tokens: EmThemeTokens): void`：在应用启动或 `setup` 阶段一键覆写品牌主色（`brand` / `brandSoft` / `brandTint`）与圆角 Token（`bubbleRadius` / `avatarRadius` / `cardRadius` / `buttonRadius`）；
+- `resetEmTheme(): void`：恢复默认翡翠绿 `#0E8A78` 视觉体系；
+- `EmAvatar`：统一圆角头像组件，优先加载真实 `avatarUrl` 图片，加载中或加载失败时平滑回退彩色首字占位；
 - `emAvatarColor(seed: string): string`：按用户 ID / 群 ID 计算跨页一致的头像底色；
 - `emAvatarInitial(name: string): string`：提取昵称首字符（英文自动转大写）；
 - `emFormatTime(timestamp: number): string`：会话列表时间格式化（`HH:mm` / `昨天` / `MM/dd`）；
 - `emFormatMessageTime(timestamp: number): string`：聊天页居中时间分组条格式化（`HH:mm` / `昨天 HH:mm` / `星期X HH:mm` / `M月d日 HH:mm`）。
+
+```ts
+import { applyEmTheme } from '@emkit/harmony';
+
+// 第 1 档主题 Token 覆写：切换为品牌深海蓝 #2563EB 与 14vp 圆角
+applyEmTheme({
+  brand: '#2563EB',
+  brandSoft: '#EFF6FF',
+  brandTint: '#DBEAFE',
+  bubbleRadius: 14,
+  avatarRadius: 14,
+});
+```
+
+| 默认翡翠绿主题（`#0E8A78`） | 第 1 档主题 Token 覆写（深海蓝 `#2563EB` + 14vp 圆角） |
+| :---: | :---: |
+| <img src="./images/06_chat.png" width="260" alt="默认翡翠绿主题聊天页" /> | <img src="./images/custom/custom_01_theme_brand.png" width="260" alt="深海蓝品牌主题与 14 圆角聊天页" /> |
 
 ### 2. 集中式配置注入（`KitConfig`）
 
@@ -146,6 +166,10 @@ emKit.modifyActionList(ActionListIds.composerPlus, (defaults: EmAction[]): EmAct
   return next;
 });
 ```
+
+| 默认加号扩展面板 | 第 3 档定制加号面板（隐藏音视频 + 追加业务入口） |
+| :---: | :---: |
+| <img src="./images/08_chat_plus.png" width="260" alt="默认加号面板" /> | <img src="./images/custom/custom_02_plus_actions.png" width="260" alt="定制加号面板" /> |
 
 ### 2. 第 4 档：自绘动作呈现器（保留 UIKit 业务逻辑）
 
@@ -257,6 +281,10 @@ struct HostCustomChatPage {
   }
 }
 ```
+
+| 默认聊天页 | 第 5 档局部插槽（顶部业务横幅 + 气泡下方业务标签） |
+| :---: | :---: |
+| <img src="./images/06_chat.png" width="260" alt="默认聊天页" /> | <img src="./images/custom/custom_03_slots.png" width="260" alt="聊天页局部插槽实拍" /> |
 
 ### 3. 整页替换（包装 `EmKitPageBuilder`）
 
@@ -431,6 +459,10 @@ export function setupLocationMapCard(): void {
   });
 }
 ```
+
+| 默认聊天页 | 消息管道 + 全局自定义渲染器（收发双方向位置地图卡片） |
+| :---: | :---: |
+| <img src="./images/06_chat.png" width="260" alt="默认聊天页" /> | <img src="./images/custom/custom_04_custom_renderer.png" width="260" alt="自定义位置地图卡片实拍" /> |
 
 ---
 

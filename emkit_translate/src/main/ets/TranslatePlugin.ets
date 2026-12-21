@@ -82,7 +82,7 @@ export function createTranslatePlugin(options?: TranslatePluginOptions): EmKitPl
 
   const plugin: EmKitPlugin = {
     id: 'plugin.translate',
-    version: '0.4.2',
+    version: '0.4.3',
     requiresKitVersion: '0.4.0',
     install: (api: EmKitPluginApi): void => {
       // 支持自定义接管或「优先 SDK、未开通时回退 fallbackProvider」

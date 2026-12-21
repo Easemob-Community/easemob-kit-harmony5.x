@@ -634,6 +634,10 @@ export class EmKitSdk {
   private _uploadProgress: Map<string, number> = new Map();
   // 附件上传进度订阅者列表（登出时不强制清空，由页面自行取消订阅）
   private _uploadProgressListeners: UploadProgressListener[] = [];
+  // 正在拉取资料中的用户 ID 集合（防并发重复请求）
+  private _fetchingUserIds: Set<string> = new Set();
+  // 已尝试批量拉取过资料的用户 ID 集合（登出/重置时清空，避免对无资料用户反复请求）
+  private _attemptedUserIds: Set<string> = new Set();
 
   constructor(kit: EmKit) {
     this._kit = kit;
@@ -2273,6 +2277,113 @@ export class EmKitSdk {
 
   // ── 内部刷新辅助 ──────────────────────────────────────────────────────────
 
+  /**
+   * 批量按需拉取缺失的用户资料（含头像 avatarUrl 与昵称 nickname），并写入 DataLayer 触发实时刷新。
+   * 优先调用宿主注入的 userInfoProvider，未配置或有缺失时回退调用环信 SDK UserInfoManager.fetchUserInfoById。
+   */
+  async ensureUsersLoaded(userIds: string[]): Promise<void> {
+    const missing: string[] = [];
+    const seen: Set<string> = new Set();
+    for (let i = 0; i < userIds.length; i++) {
+      const uid = userIds[i].trim();
+      if (uid.length === 0 || seen.has(uid)) {
+        continue;
+      }
+      seen.add(uid);
+      if (this._fetchingUserIds.has(uid) || this._attemptedUserIds.has(uid)) {
+        continue;
+      }
+      const cached = this._dataLayer.getUser(uid);
+      const hasNick = cached !== undefined && cached.nickname !== undefined && cached.nickname.length > 0;
+      const hasAvatar = cached !== undefined && cached.avatarUrl !== undefined && cached.avatarUrl.length > 0;
+      if (hasNick && hasAvatar) {
+        continue;
+      }
+      missing.push(uid);
+      this._fetchingUserIds.add(uid);
+      this._attemptedUserIds.add(uid);
+    }
+    if (missing.length === 0) {
+      return;
+    }
+
+    try {
+      const resultMap: Map<string, User> = new Map<string, User>();
+      // 1. 优先使用宿主注入的 userInfoProvider 批量拉取
+      if (this._config?.userInfoProvider !== undefined) {
+        try {
+          const hostUsers = await this._config.userInfoProvider(missing);
+          for (let i = 0; i < hostUsers.length; i++) {
+            const u = hostUsers[i];
+            if (u.userId.length > 0) {
+              resultMap.set(u.userId, u);
+            }
+          }
+        } catch (_e) {
+          // 宿主资料提供者异常时继续回退 SDK 拉取
+        }
+      }
+
+      // 2. 收集仍缺少昵称或头像的用户 ID，回退调用环信 SDK UserInfoManager 批量拉取
+      const sdkMissing: string[] = [];
+      for (let i = 0; i < missing.length; i++) {
+        const uid = missing[i];
+        const got = resultMap.get(uid);
+        const gotNick = got !== undefined && got.nickname !== undefined && got.nickname.length > 0;
+        const gotAvatar = got !== undefined && got.avatarUrl !== undefined && got.avatarUrl.length > 0;
+        if (!gotNick || !gotAvatar) {
+          sdkMissing.push(uid);
+        }
+      }
+
+      const client = this._client;
+      const uim = client !== null ? client.userInfoManager() : undefined;
+      if (uim !== undefined && sdkMissing.length > 0) {
+        const batchSize = 100;
+        for (let offset = 0; offset < sdkMissing.length; offset += batchSize) {
+          const batch = sdkMissing.slice(offset, offset + batchSize);
+          try {
+            const fetched = await uim.fetchUserInfoById(batch);
+            fetched.forEach((info: SdkUserInfo, uid: string): void => {
+              const prev = resultMap.get(uid);
+              const cached = this._dataLayer.getUser(uid);
+              const nickname = (prev !== undefined && prev.nickname !== undefined && prev.nickname.length > 0)
+                ? prev.nickname
+                : ((info.nickname !== undefined && info.nickname.length > 0)
+                  ? info.nickname
+                  : (cached !== undefined ? cached.nickname : undefined));
+              const avatarUrl = (prev !== undefined && prev.avatarUrl !== undefined && prev.avatarUrl.length > 0)
+                ? prev.avatarUrl
+                : ((info.avatarUrl !== undefined && info.avatarUrl.length > 0)
+                  ? info.avatarUrl
+                  : (cached !== undefined ? cached.avatarUrl : undefined));
+              resultMap.set(uid, {
+                userId: uid,
+                nickname: nickname,
+                avatarUrl: avatarUrl,
+              });
+            });
+          } catch (_e) {
+            // 忽略单批 SDK 用户属性拉取异常
+          }
+        }
+      }
+
+      // 3. 批量写入数据层，触发聊天页、会话列表、通讯录响应式刷新
+      const toUpsert: User[] = [];
+      resultMap.forEach((u: User): void => {
+        toUpsert.push(u);
+      });
+      if (toUpsert.length > 0) {
+        this._dataLayer.upsertUsers(toUpsert);
+      }
+    } finally {
+      for (let i = 0; i < missing.length; i++) {
+        this._fetchingUserIds.delete(missing[i]);
+      }
+    }
+  }
+
   private _refreshConversations(client: ChatClient): void {
     const cm = client.chatManager();
     if (cm === undefined) {
@@ -2280,12 +2391,30 @@ export class EmKitSdk {
     }
     const sdkConvs = cm.getAllConversationsBySort();
     const items: Conversation[] = [];
+    const singleIds: string[] = [];
     for (let i = 0; i < sdkConvs.length; i++) {
       const cid = sdkConvs[i].conversationId();
       const muted = this._mutedMap.get(cid) === true;
-      items.push(sdkConvToKit(sdkConvs[i], muted));
+      const conv = sdkConvToKit(sdkConvs[i], muted);
+      // 单聊会话优先合并本地 DataLayer 已缓存的用户昵称与头像，避免刷新会话时回退为 userId
+      if (conv.type === ConversationType.Single) {
+        singleIds.push(cid);
+        const cachedUser = this._dataLayer.getUser(cid);
+        if (cachedUser !== undefined) {
+          if ((conv.name === undefined || conv.name.length === 0) && cachedUser.nickname !== undefined && cachedUser.nickname.length > 0) {
+            conv.name = cachedUser.nickname;
+          }
+          if ((conv.avatarUrl === undefined || conv.avatarUrl.length === 0) && cachedUser.avatarUrl !== undefined && cachedUser.avatarUrl.length > 0) {
+            conv.avatarUrl = cachedUser.avatarUrl;
+          }
+        }
+      }
+      items.push(conv);
     }
     this._dataLayer.setConversations(items);
+    if (singleIds.length > 0) {
+      this.ensureUsersLoaded(singleIds).catch((): void => {});
+    }
   }
 
   private _refreshOneConv(client: ChatClient, conversationId: string, type: ConversationType): void {
@@ -2304,12 +2433,18 @@ export class EmKitSdk {
 
   /** 登录（走 auth.login Op，支持宿主 intercept/override） */
   async login(userId: string): Promise<void> {
+    this._fetchingUserIds.clear();
+    this._attemptedUserIds.clear();
     const input: AuthLoginInput = { userId: userId };
     await this._kit.run(Ops.authLogin, input);
+    // 登录后后台补齐当前用户自身头像与昵称
+    this.ensureUsersLoaded([userId]).catch((): void => {});
   }
 
   /** 登出（走 auth.logout Op，清空数据层但不清空宿主监听） */
   async logout(): Promise<void> {
+    this._fetchingUserIds.clear();
+    this._attemptedUserIds.clear();
     await this._kit.run(Ops.authLogout, undefined);
   }
 
@@ -2390,6 +2525,8 @@ export class EmKitSdk {
     this._connChangedListeners = [];
     this._uploadProgress.clear();
     this._uploadProgressListeners = [];
+    this._fetchingUserIds.clear();
+    this._attemptedUserIds.clear();
     this._mutedMap.clear();
     this._dataLayer.clear();
   }

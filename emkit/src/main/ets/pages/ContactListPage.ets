@@ -15,7 +15,8 @@ import {
   ContactTapPayload,
   ContactRemoveInput,
 } from '../catalog/Catalog';
-import { EmColors, emAvatarColor, emAvatarInitial } from '../theme/EmTheme';
+import { EmAvatar } from '../components/EmAvatar';
+import { EmColors } from '../theme/EmTheme';
 import {
   CONTACT_INDEX_LETTERS,
   ContactLetterGroup,
@@ -49,6 +50,8 @@ export struct ContactListPage {
   @State private _searchKeyword: string = '';
   /** 右侧 AlphabetIndexer 当前高亮下标 */
   @State private _selectedIndexerIndex: number = 0;
+  /** 用户资料缓存版本号（驱动通讯录头像与昵称即时刷新） */
+  @State private _profileVersion: number = 0;
 
   /** 好友列表滚动控制器（用于右侧索引平滑跳转） */
   private _listScroller: ListScroller = new ListScroller();
@@ -56,8 +59,14 @@ export struct ContactListPage {
   private _unsubContacts: (() => void) | null = null;
   /** 好友申请数据层取消订阅句柄 */
   private _unsubRequests: (() => void) | null = null;
+  /** 用户资料缓存变更取消订阅句柄 */
+  private _unsubUsers: (() => void) | null = null;
 
   aboutToAppear(): void {
+    // 订阅用户资料缓存版本号变更
+    this._unsubUsers = emKitSdk.dataLayer.subscribeUsers((ver: number): void => {
+      this._profileVersion = ver;
+    });
     // 订阅好友列表变更并重建字母分组
     this._unsubContacts = emKitSdk.dataLayer.subscribeContacts((items: User[]): void => {
       this._contacts = items;
@@ -88,6 +97,20 @@ export struct ContactListPage {
       this._unsubRequests();
       this._unsubRequests = null;
     }
+    // 清理用户资料变更订阅
+    if (this._unsubUsers !== null) {
+      this._unsubUsers();
+      this._unsubUsers = null;
+    }
+  }
+
+  /** 获取联系人最新头像 URL（优先取 DataLayer 用户缓存） */
+  private _contactAvatarUrl(user: User): string {
+    const cached = emKitSdk.dataLayer.getUser(user.userId);
+    if (cached !== undefined && cached.avatarUrl !== undefined && cached.avatarUrl.length > 0) {
+      return cached.avatarUrl;
+    }
+    return user.avatarUrl !== undefined ? user.avatarUrl : '';
   }
 
   /** 获取联系人显示名称（优先 nickname，无昵称回退 userId） */
@@ -371,17 +394,15 @@ export struct ContactListPage {
                 ForEach(group.contacts, (user: User) => {
                   ListItem() {
                     Row({ space: 12 }) {
-                      // 彩色圆角头像
-                      Stack() {
-                        Text(emAvatarInitial(this._displayName(user)))
-                          .fontSize(16)
-                          .fontWeight(FontWeight.Bold)
-                          .fontColor(EmColors.surface)
-                      }
-                      .width(42)
-                      .height(42)
-                      .borderRadius(11)
-                      .backgroundColor(emAvatarColor(user.userId))
+                      // 圆角头像（优先展示真实 avatarUrl，失败回退彩色首字占位）
+                      EmAvatar({
+                        userId: user.userId,
+                        displayName: this._displayName(user),
+                        avatarUrl: this._contactAvatarUrl(user),
+                        avatarSize: 42,
+                        radius: 11,
+                        initialFontSize: 16,
+                      })
 
                       // 联系人昵称与账号 ID
                       Column({ space: 3 }) {
@@ -416,7 +437,7 @@ export struct ContactListPage {
                         })
                     )
                   }
-                }, (u: User): string => u.userId + '_' + (u.nickname ?? ''))
+                }, (u: User): string => u.userId + '_' + (u.nickname ?? '') + '_' + (u.avatarUrl ?? '') + '_p' + String(this._profileVersion))
               }
               .divider({ strokeWidth: 0.5, color: EmColors.line, startMargin: 70, endMargin: 28 })
             }, (g: ContactLetterGroup): string => g.letter + '_' + String(g.contacts.length))
@@ -443,11 +464,11 @@ export struct ContactListPage {
           })
             .usingPopup(true)
             .selectedColor(Color.White)
-            .selectedBackgroundColor('#0E8A78')
+            .selectedBackgroundColor(EmColors.brand)
             .color(EmColors.muted)
             .font({ size: 11, weight: FontWeight.Medium })
             .selectedFont({ size: 11, weight: FontWeight.Bold })
-            .popupColor('#0E8A78')
+            .popupColor(EmColors.brand)
             .popupBackground(EmColors.surface)
             .popupFont({ size: 22, weight: FontWeight.Bold })
             .itemSize(16)

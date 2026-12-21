@@ -2,35 +2,158 @@
 // 严格遵循 ArkTS 静态类型规范，不使用 any。
 
 /**
- * EmColors — 设计稿统一色板常量
+ * EmColors — 设计稿统一色板常量（支持通过 applyEmTheme 进行第 1 档主题 Token 覆写）
  */
 export class EmColors {
   /** 品牌翡翠绿主色 */
-  static readonly brand: string = '#0E8A78';
+  static brand: string = '#0E8A78';
   /** 品牌浅绿柔底（置顶会话底色、弱高亮） */
-  static readonly brandSoft: string = '#EDF3F1';
+  static brandSoft: string = '#EDF3F1';
   /** 品牌浅翡翠绿标签底色 */
-  static readonly brandTint: string = '#D9ECE8';
+  static brandTint: string = '#D9ECE8';
   /** 全局浅灰绿页面背景 */
-  static readonly bg: string = '#F2F5F4';
+  static bg: string = '#F2F5F4';
   /** 纯白卡片 / 顶栏 / 底部栏背景 */
-  static readonly surface: string = '#FFFFFF';
+  static surface: string = '#FFFFFF';
   /** 深绿黑主正文色 */
-  static readonly ink: string = '#16201E';
+  static ink: string = '#16201E';
   /** 次级/辅助文字灰绿 */
-  static readonly muted: string = '#7E8C88';
+  static muted: string = '#7E8C88';
   /** 分割线与细边框色 */
-  static readonly line: string = '#E4E9E7';
+  static line: string = '#E4E9E7';
   /** 未读红点与危险操作红 */
-  static readonly danger: string = '#E5484D';
+  static danger: string = '#E5484D';
   /** 危险按钮浅红底 */
-  static readonly dangerSoft: string = '#FDECEC';
+  static dangerSoft: string = '#FDECEC';
   /** 琥珀橙（新的朋友等图标底色） */
-  static readonly amber: string = '#C97A16';
+  static amber: string = '#C97A16';
   /** 靛蓝（彩色头像/入口图标） */
-  static readonly indigo: string = '#4A5BB5';
+  static indigo: string = '#4A5BB5';
   /** 玫瑰红（彩色头像） */
-  static readonly rose: string = '#C2486A';
+  static rose: string = '#C2486A';
+}
+
+/**
+ * EmRadius — 统一圆角 Token（支持通过 applyEmTheme 覆写）
+ */
+export class EmRadius {
+  /** 消息气泡圆角（vp） */
+  static bubble: number = 14;
+  /** 聊天页头像圆角（vp） */
+  static avatar: number = 10;
+  /** 会话列表头像圆角（vp） */
+  static convAvatar: number = 12;
+  /** 卡片圆角（vp） */
+  static card: number = 12;
+  /** 主按钮圆角（vp） */
+  static button: number = 12;
+}
+
+/**
+ * 第 1 档主题 Token 覆写配置（全部字段可选，仅覆盖传入项）
+ */
+export interface EmThemeTokens {
+  /** 品牌主色 */
+  brand?: string;
+  /** 品牌浅色柔底 */
+  brandSoft?: string;
+  /** 品牌标签底色 */
+  brandTint?: string;
+  /** 页面背景色 */
+  bg?: string;
+  /** 卡片/顶栏/底栏表面色 */
+  surface?: string;
+  /** 主正文色 */
+  ink?: string;
+  /** 次级文字色 */
+  muted?: string;
+  /** 分割线与细边框色 */
+  line?: string;
+  /** 危险/未读红 */
+  danger?: string;
+  /** 危险浅红底 */
+  dangerSoft?: string;
+  /** 消息气泡圆角（vp） */
+  bubbleRadius?: number;
+  /** 头像圆角（vp） */
+  avatarRadius?: number;
+  /** 卡片圆角（vp） */
+  cardRadius?: number;
+  /** 按钮圆角（vp） */
+  buttonRadius?: number;
+}
+
+/**
+ * 应用第 1 档主题 Token 覆写（建议在应用启动或 emKitSdk.setup 阶段调用）
+ */
+export function applyEmTheme(tokens: EmThemeTokens): void {
+  if (tokens.brand !== undefined) {
+    EmColors.brand = tokens.brand;
+  }
+  if (tokens.brandSoft !== undefined) {
+    EmColors.brandSoft = tokens.brandSoft;
+  }
+  if (tokens.brandTint !== undefined) {
+    EmColors.brandTint = tokens.brandTint;
+  }
+  if (tokens.bg !== undefined) {
+    EmColors.bg = tokens.bg;
+  }
+  if (tokens.surface !== undefined) {
+    EmColors.surface = tokens.surface;
+  }
+  if (tokens.ink !== undefined) {
+    EmColors.ink = tokens.ink;
+  }
+  if (tokens.muted !== undefined) {
+    EmColors.muted = tokens.muted;
+  }
+  if (tokens.line !== undefined) {
+    EmColors.line = tokens.line;
+  }
+  if (tokens.danger !== undefined) {
+    EmColors.danger = tokens.danger;
+  }
+  if (tokens.dangerSoft !== undefined) {
+    EmColors.dangerSoft = tokens.dangerSoft;
+  }
+  if (tokens.bubbleRadius !== undefined) {
+    EmRadius.bubble = tokens.bubbleRadius;
+  }
+  if (tokens.avatarRadius !== undefined) {
+    EmRadius.avatar = tokens.avatarRadius;
+    EmRadius.convAvatar = tokens.avatarRadius;
+  }
+  if (tokens.cardRadius !== undefined) {
+    EmRadius.card = tokens.cardRadius;
+  }
+  if (tokens.buttonRadius !== undefined) {
+    EmRadius.button = tokens.buttonRadius;
+  }
+}
+
+/**
+ * 重置全部主题 Token 为默认翡翠绿视觉规范
+ */
+export function resetEmTheme(): void {
+  EmColors.brand = '#0E8A78';
+  EmColors.brandSoft = '#EDF3F1';
+  EmColors.brandTint = '#D9ECE8';
+  EmColors.bg = '#F2F5F4';
+  EmColors.surface = '#FFFFFF';
+  EmColors.ink = '#16201E';
+  EmColors.muted = '#7E8C88';
+  EmColors.line = '#E4E9E7';
+  EmColors.danger = '#E5484D';
+  EmColors.dangerSoft = '#FDECEC';
+  EmColors.amber = '#C97A16';
+  EmColors.indigo = '#4A5BB5';
+  EmColors.rose = '#C2486A';
+  EmRadius.bubble = 14;
+  EmRadius.avatar = 10;
+  EmRadius.convAvatar = 12;
+  EmRadius.card = 12;
+  EmRadius.button = 12;
 }
 
 /** 头像预设调色板（按 ID 稳定映射，保证跨页一致） */

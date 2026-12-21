@@ -42,6 +42,9 @@ export type PinnedMessageListListener = (items: PinnedMessageInfo[]) => void;
 /** 群话题列表变更回调 */
 export type ThreadListListener = (items: ChatThreadInfo[]) => void;
 
+/** 用户资料缓存变更回调（传入递增版本号，驱动聊天页/会话列表/通讯录实时刷新头像与昵称） */
+export type UserCacheListener = (version: number) => void;
+
 /** 生成会话复合主键 */
 function convKey(type: ConversationType, conversationId: string): string {
   return type + ':' + conversationId;
@@ -102,6 +105,9 @@ export class DataLayer {
   private _groupMemberListeners: Map<string, GroupMemberListListener[]> = new Map();
   private _pinnedListeners: Map<string, PinnedMessageListListener[]> = new Map();
   private _threadListeners: Map<string, ThreadListListener[]> = new Map();
+  /** 用户资料缓存版本号与订阅列表 */
+  private _userVersion: number = 0;
+  private _userListeners: UserCacheListener[] = [];
 
   // ── 会话 ──────────────────────────────────────────────────────────────────
 
@@ -487,18 +493,21 @@ export class DataLayer {
   setContacts(users: User[]): void {
     this._contacts.clear();
     for (let i = 0; i < users.length; i++) {
-      const u = users[i];
+      const u = this._mergeUser(users[i]);
       this._contacts.set(u.userId, u);
       this._userCache.set(u.userId, u);
     }
     this._notifyContactListeners();
+    this._bumpUserVersion();
   }
 
   /** 幂等写入或更新单个联系人 */
   upsertContact(user: User): void {
-    this._contacts.set(user.userId, user);
-    this._userCache.set(user.userId, user);
+    const merged = this._mergeUser(user);
+    this._contacts.set(merged.userId, merged);
+    this._userCache.set(merged.userId, merged);
     this._notifyContactListeners();
+    this._bumpUserVersion();
   }
 
   /** 删除联系人 */
@@ -537,16 +546,88 @@ export class DataLayer {
     }
   }
 
-  /** 批量写入用户资料缓存（宿主可主动补充资料） */
+  /** 将新用户资料与已有缓存增量合并，避免空字段覆盖已缓存的昵称或头像 */
+  private _mergeUser(incoming: User): User {
+    const prev = this._userCache.get(incoming.userId);
+    const nickname = (incoming.nickname !== undefined && incoming.nickname.length > 0)
+      ? incoming.nickname
+      : (prev !== undefined ? prev.nickname : undefined);
+    const avatarUrl = (incoming.avatarUrl !== undefined && incoming.avatarUrl.length > 0)
+      ? incoming.avatarUrl
+      : (prev !== undefined ? prev.avatarUrl : undefined);
+    return {
+      userId: incoming.userId,
+      nickname: nickname,
+      avatarUrl: avatarUrl,
+    };
+  }
+
+  /** 递增用户资料缓存版本号并通知所有订阅页面实时重绘 */
+  private _bumpUserVersion(): void {
+    this._userVersion++;
+    const snapshot = this._userListeners.slice();
+    for (let i = 0; i < snapshot.length; i++) {
+      snapshot[i](this._userVersion);
+    }
+  }
+
+  /** 获取当前用户资料缓存版本号 */
+  getUserVersion(): number {
+    return this._userVersion;
+  }
+
+  /** 订阅用户资料缓存变更（立即回调当前版本号，返回取消订阅函数） */
+  subscribeUsers(listener: UserCacheListener): () => void {
+    this._userListeners.push(listener);
+    listener(this._userVersion);
+    const self = this;
+    return (): void => {
+      const idx = self._userListeners.indexOf(listener);
+      if (idx >= 0) {
+        self._userListeners.splice(idx, 1);
+      }
+    };
+  }
+
+  /** 批量写入用户资料缓存（宿主可主动补充资料；同步刷新联系人、单聊会话标题/头像与用户版本号） */
   upsertUsers(users: User[]): void {
+    if (users.length === 0) {
+      return;
+    }
+    let convChanged = false;
     for (let i = 0; i < users.length; i++) {
-      const u = users[i];
-      this._userCache.set(u.userId, u);
-      if (this._contacts.has(u.userId)) {
-        this._contacts.set(u.userId, u);
+      const merged = this._mergeUser(users[i]);
+      this._userCache.set(merged.userId, merged);
+      if (this._contacts.has(merged.userId)) {
+        this._contacts.set(merged.userId, merged);
+      }
+      // 同步刷新对应单聊会话的昵称与头像
+      const singleKey = convKey(ConversationType.Single, merged.userId);
+      const conv = this._conversations.get(singleKey);
+      if (conv !== undefined) {
+        const nextName = (merged.nickname !== undefined && merged.nickname.length > 0) ? merged.nickname : conv.name;
+        const nextAvatar = (merged.avatarUrl !== undefined && merged.avatarUrl.length > 0) ? merged.avatarUrl : conv.avatarUrl;
+        if (nextName !== conv.name || nextAvatar !== conv.avatarUrl) {
+          this._conversations.set(singleKey, {
+            conversationId: conv.conversationId,
+            type: conv.type,
+            unreadCount: conv.unreadCount,
+            lastMessage: conv.lastMessage,
+            lastMessageAt: conv.lastMessageAt,
+            isPinned: conv.isPinned,
+            isMuted: conv.isMuted,
+            name: nextName,
+            avatarUrl: nextAvatar,
+          });
+          convChanged = true;
+        }
       }
     }
     this._notifyContactListeners();
+    if (convChanged) {
+      this._notifyConvListeners();
+    }
+    this._bumpUserVersion();
   }
 
   /** 读取用户资料缓存 */
@@ -1100,5 +1181,6 @@ export class DataLayer {
     this._notifyContactListeners();
     this._notifyRequestListeners();
     this._notifyGroupListeners();
+    this._bumpUserVersion();
   }
 }

@@ -1,7 +1,18 @@
 // @emkit/harmony 公开 API 入口（v0.4.0 二期能力全量版：引用/编辑/置顶/转发多选/举报 + 插件扩展点体系）
 
 // 主题与视觉工具
-export { EmColors, emAvatarColor, emAvatarInitial, emFormatTime, emFormatMessageTime } from './theme/EmTheme';
+export {
+  EmColors,
+  EmRadius,
+  EmThemeTokens,
+  applyEmTheme,
+  resetEmTheme,
+  emAvatarColor,
+  emAvatarInitial,
+  emFormatTime,
+  emFormatMessageTime,
+} from './theme/EmTheme';
+export { EmAvatar } from './components/EmAvatar';
 
 // 核心框架
 export { Op } from './core/Op';
@@ -70,6 +81,7 @@ export {
   GroupMemberListListener,
   PinnedMessageListListener,
   ThreadListListener,
+  UserCacheListener,
 } from './data/DataLayer';
 
 // 一期与二期 ArkUI 页面与路由构建器
