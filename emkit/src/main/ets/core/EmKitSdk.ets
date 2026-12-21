@@ -1927,14 +1927,18 @@ export class EmKitSdk {
       }
     );
 
-    // message.report：举报违规消息（@easemob/chatsdk 5.2.0 缺失 reportMessage 接口，提供优雅降级，宿主可 override 对接 REST）
+    // message.report：消息举报宿主扩展点（由宿主通过 emKit.override(Ops.messageReport) 对接业务 AppServer）
     kit.register(
       Ops.messageReport,
       async (input: MessageReportInput): Promise<void> => {
         if (input.messageId.length === 0) {
           throw new Error('emkit: messageId is required for report');
         }
-        const fb: FeedbackPayload = { kind: 'info', messageKey: 'report_submitted' };
+        // 默认未接入业务 AppServer 时，通过 feedback 事件提示宿主 override(Ops.messageReport)
+        const fb: FeedbackPayload = {
+          kind: 'info',
+          messageKey: 'report_override_required',
+        };
         self._kit.emitEvent(EventNames.feedback, fb as Object);
       }
     );

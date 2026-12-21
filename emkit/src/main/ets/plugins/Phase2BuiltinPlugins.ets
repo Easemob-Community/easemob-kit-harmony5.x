@@ -475,7 +475,7 @@ function multiSelectComposerBottomBuilder(ctx: ChatSlotContext) {
 export function createBuiltinQuotePlugin(_kit: EmKit): EmKitPlugin {
   const plugin: EmKitPlugin = {
     id: BuiltinPluginIds.quote,
-    version: '0.4.1',
+    version: '0.4.2',
     builtin: true,
     install: (api: EmKitPluginApi): void => {
       // 输入框上方引用预览条
@@ -536,7 +536,7 @@ export function createBuiltinQuotePlugin(_kit: EmKit): EmKitPlugin {
 export function createBuiltinEditPlugin(_kit: EmKit): EmKitPlugin {
   const plugin: EmKitPlugin = {
     id: BuiltinPluginIds.edit,
-    version: '0.4.1',
+    version: '0.4.2',
     builtin: true,
     install: (api: EmKitPluginApi): void => {
       // 消息状态区域展示「已编辑」角标
@@ -572,7 +572,7 @@ export function createBuiltinEditPlugin(_kit: EmKit): EmKitPlugin {
 export function createBuiltinPinPlugin(_kit: EmKit): EmKitPlugin {
   const plugin: EmKitPlugin = {
     id: BuiltinPluginIds.pin,
-    version: '0.4.1',
+    version: '0.4.2',
     builtin: true,
     install: (api: EmKitPluginApi): void => {
       api.registerPage(PageIds.pinnedMessages);
@@ -637,7 +637,7 @@ export function createBuiltinPinPlugin(_kit: EmKit): EmKitPlugin {
 export function createBuiltinForwardPlugin(kit: EmKit): EmKitPlugin {
   const plugin: EmKitPlugin = {
     id: BuiltinPluginIds.forward,
-    version: '0.4.1',
+    version: '0.4.2',
     builtin: true,
     install: (api: EmKitPluginApi): void => {
       api.registerPage(PageIds.combineDetail);
@@ -738,7 +738,7 @@ export function createBuiltinForwardPlugin(kit: EmKit): EmKitPlugin {
 export function createBuiltinReportPlugin(kit: EmKit): EmKitPlugin {
   const plugin: EmKitPlugin = {
     id: BuiltinPluginIds.report,
-    version: '0.4.1',
+    version: '0.4.2',
     builtin: true,
     install: (api: EmKitPluginApi): void => {
       api.registerPage(PageIds.reportMessage);

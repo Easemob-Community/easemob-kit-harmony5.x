@@ -1,5 +1,22 @@
 # 变更日志 (CHANGELOG)
 
+## [0.4.2] - 2026-12-21
+
+- **修改人**：鸿蒙端分层边界调整工程师（Antigravity）
+- **修改时间**：2026-12-21
+- **修改版本**：`0.4.2`
+- **版本说明**：明确消息举报（`Ops.messageReport`）的 Kit / Demo / AppServer 分层边界——环信 5.x 已明确不再支持客户端消息举报，Kit 层仅保留标准宿主扩展点，Demo 层通过 `emKit.override(Ops.messageReport)` 真实对接 `server-demo` 的 `POST /api/messages/report`。
+- **变更内容**：
+  - **Kit 层消息举报扩展点边界收敛（`emkit/src/main/ets/core/EmKitSdk.ets`）**：
+    - 清理 `Ops.messageReport` 中关于环信 SDK 举报接口的注释与占位描述，明确其为纯宿主扩展点；
+    - 默认实现校验 `messageId` 后派发 `EventNames.feedback`（`{ kind: 'info', messageKey: 'report_override_required' }`），提示宿主通过 `emKit.override(Ops.messageReport)` 对接业务 AppServer。
+  - **Demo 层对接 `server-demo` 消息举报接口（`demo/entry/src/main/ets/demoAuthService.ets`、`demo/entry/src/main/ets/pages/Index.ets`）**：
+    - 在 `demoAuthService.ets` 新增 `DemoReportMessageResponse` 与 `reportMessage(...)`，携带 `Authorization: Bearer <sessionToken>` 真实调用 `POST /api/messages/report` 持久化业务举报记录（严格 ArkTS 类型、零 `any`）；
+    - 在 `Index.ets` 的 `emKitSdk.setup(..., onSetup)` 中通过 `emKit.override(Ops.messageReport)` 接管消息举报，自动从 `emKitSdk.dataLayer.findMessageById` 补全 `conversationId` / `conversationType` 后调用 `reportMessage(...)`，成功后派发 `EventNames.feedback`（`report_submitted`），并在 `feedback` 监听中补充 `report_override_required` 与 `report_failed` 提示文案。
+  - **版本号迭代与构建验证**：
+    - 统一迭代 `emkit`、`emkit_reaction`、`emkit_thread`、`emkit_translate`、`demo` 版本号至 `0.4.2`（`demo/AppScope/app.json5` `versionCode: 9`）；
+    - 使用 `DEVECO_SDK_HOME=/Applications/DevEco-Studio.app/Contents/sdk` 验证根目录 `hvigorw assembleHar --no-daemon` 与 `demo/` 下 `hvigorw assembleHap --no-daemon` 均零报错通过。
+
 ## [0.4.1] - 2026-12-20
 
 - **修改人**：鸿蒙端二期验收与修复工程师（Antigravity）

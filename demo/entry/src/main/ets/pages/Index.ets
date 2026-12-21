@@ -32,6 +32,7 @@ import {
   User,
   ContactSearchUserInput,
   ContactSearchUserOutput,
+  MessageReportInput,
   ConversationTapPayload,
   ChatInfoTapPayload,
   GroupDetailMembersTapPayload,
@@ -55,6 +56,7 @@ import {
   fetchMyProfile,
   updateMyProfile,
   searchDemoUsers,
+  reportMessage,
 } from '../demoAuthService';
 import { SERVER_DEMO_BASE } from '../easemobConfig';
 
@@ -216,6 +218,32 @@ struct Index {
             }
             emKitSdk.dataLayer.upsertUsers(users);
             return { items: users };
+          }
+        );
+
+        // 覆盖 message.report：接入 server-demo POST /api/messages/report 持久化业务举报记录
+        emKit.override(
+          Ops.messageReport,
+          async (input: MessageReportInput): Promise<void> => {
+            if (self._sessionToken.length === 0) {
+              throw new Error('请先登录后再提交举报');
+            }
+            // 从内存数据层补全消息所属会话 ID 与会话类型
+            const targetMsg = emKitSdk.dataLayer.findMessageById(input.messageId);
+            const convId = targetMsg !== undefined ? targetMsg.conversationId : '';
+            const convType = (targetMsg !== undefined && targetMsg.conversationType === ConversationType.Group)
+              ? 'group'
+              : 'single';
+            await reportMessage(
+              self._sessionToken,
+              input.messageId,
+              input.tag,
+              input.reason,
+              convId,
+              convType
+            );
+            const fb: FeedbackPayload = { kind: 'info', messageKey: 'report_submitted' };
+            emKit.emitEvent(EventNames.feedback, fb as Object);
           }
         );
 
@@ -410,6 +438,8 @@ struct Index {
         self._showHint('消息转发成功');
       } else if (p.messageKey === 'report_submitted') {
         self._showHint('举报已提交，感谢反馈');
+      } else if (p.messageKey === 'report_override_required') {
+        self._showHint('消息举报需宿主通过 emKit.override(Ops.messageReport) 对接业务 AppServer');
       } else if (p.messageKey === 'batch_deleted') {
         self._showHint('已批量删除选中消息');
       } else if (p.messageKey === 'thread_left') {
@@ -419,7 +449,13 @@ struct Index {
       } else if (p.messageKey === 'message_not_in_window') {
         self._showHint('原消息不在当前已加载窗口中');
       } else if (p.kind === 'error') {
-        self._showHint(p.messageKey === 'recall_failed' ? '撤回失败（可能已超过可撤回时限）' : '操作失败');
+        if (p.messageKey === 'recall_failed') {
+          self._showHint('撤回失败（可能已超过可撤回时限）');
+        } else if (p.messageKey === 'report_failed') {
+          self._showHint('举报提交失败，请检查网络或重新登录后重试');
+        } else {
+          self._showHint('操作失败');
+        }
       } else if (p.kind === 'voice') {
         self._showHint('语音：请接入麦克风录音插件');
       }

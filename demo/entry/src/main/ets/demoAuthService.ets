@@ -1,5 +1,5 @@
-// Demo 层 AppServer 鉴权与资料/搜索服务：
-// 对接 server-demo 的 /api/register、/api/login、/api/me（GET/PATCH）、/api/users/search
+// Demo 层 AppServer 鉴权与资料/搜索/举报服务：
+// 对接 server-demo 的 /api/register、/api/login、/api/me（GET/PATCH）、/api/users/search、/api/messages/report
 // 遵循分层边界：所有与 AppServer 的通信仅在 Demo 层实现，UIKit 只通过回调和 Op override 接入。
 
 import http from '@ohos.net.http';
@@ -72,6 +72,37 @@ interface CredentialsBody {
 interface UpdateProfileBody {
   nickname: string;
   signature: string;
+}
+
+/** 消息举报请求体 */
+interface ReportMessageBody {
+  messageId: string;
+  conversationId: string;
+  conversationType: string;
+  tag: string;
+  reason: string;
+}
+
+/** server-demo 消息举报响应结构 */
+export interface DemoReportMessageResponse {
+  /** 举报记录 ID */
+  reportId: string;
+  /** 被举报消息 ID */
+  messageId: string;
+  /** 所属会话 ID */
+  conversationId: string;
+  /** 所属会话类型 */
+  conversationType: string;
+  /** 举报分类标签 */
+  tag: string;
+  /** 举报补充说明 */
+  reason: string;
+  /** 举报人环信用户 ID */
+  reporterId: string;
+  /** 受理状态 */
+  status: string;
+  /** 创建时间 */
+  createdAt: string;
 }
 
 /** 解析服务端错误文案 */
@@ -227,6 +258,50 @@ export async function searchDemoUsers(sessionToken: string, keyword: string): Pr
     }
     const parsed = JSON.parse(raw) as DemoSearchResponse;
     return parsed.users !== undefined ? parsed.users : [];
+  } finally {
+    req.destroy();
+  }
+}
+
+/**
+ * 向 server-demo 提交业务侧消息举报并持久化（POST /api/messages/report）
+ */
+export async function reportMessage(
+  sessionToken: string,
+  messageId: string,
+  tag: string,
+  reason?: string,
+  conversationId?: string,
+  conversationType?: string
+): Promise<DemoReportMessageResponse> {
+  const req = http.createHttp();
+  try {
+    // 构造携带 Bearer sessionToken 的 JSON 请求头
+    const header: AuthJsonHeader = {
+      'Content-Type': 'application/json',
+      'Authorization': 'Bearer ' + sessionToken,
+    };
+    // 构造严格类型的举报请求体
+    const body: ReportMessageBody = {
+      messageId: messageId,
+      conversationId: conversationId !== undefined ? conversationId : '',
+      conversationType: conversationType !== undefined ? conversationType : 'single',
+      tag: tag,
+      reason: reason !== undefined ? reason : '',
+    };
+    const opts: http.HttpRequestOptions = {
+      method: http.RequestMethod.POST,
+      header: header as Object,
+      extraData: JSON.stringify(body),
+      connectTimeout: 10000,
+      readTimeout: 10000,
+    };
+    const resp = await req.request(SERVER_DEMO_BASE + '/api/messages/report', opts);
+    const raw = resp.result as string;
+    if (resp.responseCode < 200 || resp.responseCode >= 300) {
+      throw new Error(parseErrorMessage(raw, '提交举报失败(' + String(resp.responseCode) + ')'));
+    }
+    return JSON.parse(raw) as DemoReportMessageResponse;
   } finally {
     req.destroy();
   }

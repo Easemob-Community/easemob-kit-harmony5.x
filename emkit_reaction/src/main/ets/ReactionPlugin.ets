@@ -181,7 +181,7 @@ export function createReactionPlugin(options?: ReactionPluginOptions): EmKitPlug
 
   const plugin: EmKitPlugin = {
     id: 'plugin.reaction',
-    version: '0.4.1',
+    version: '0.4.2',
     requiresKitVersion: '0.4.0',
     install: (api: EmKitPluginApi): void => {
       // 1. 注册长按菜单顶部快捷表情栏
